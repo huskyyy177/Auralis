@@ -1,0 +1,4 @@
+.build/
+Auralis/
+*.user
+.vs/

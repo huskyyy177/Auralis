@@ -1,0 +1,196 @@
+{
+    "application": "1.0.0",
+    "date": "2026-12-26",
+    "failed": 0,
+    "results": [
+        {
+            "bandHz": [
+                0,
+                24000
+            ],
+            "errorDb": -1.1920928955078125e-07,
+            "excludeDc": true,
+            "frames": 48000,
+            "hz": 1000,
+            "measuredDbfs": -1.0000001192092896,
+            "pass": true,
+            "phase": 0,
+            "rate": 48000,
+            "targetDbfs": -1,
+            "test": "Sine fit",
+            "thdnDb": -156.65728759765625,
+            "window": "Rectangular"
+        },
+        {
+            "bandHz": [
+                0,
+                22050
+            ],
+            "errorDb": 0,
+            "excludeDc": true,
+            "frames": 37485,
+            "hz": 613.125,
+            "measuredDbfs": -22.5,
+            "pass": true,
+            "phase": 31.2,
+            "rate": 44100,
+            "targetDbfs": -22.5,
+            "test": "Sine fit",
+            "thdnDb": -150.8662872314453,
+            "window": "Rectangular"
+        },
+        {
+            "bandHz": [
+                0,
+                48000
+            ],
+            "errorDb": 1.2207031261368684e-06,
+            "excludeDc": true,
+            "frames": 48000,
+            "hz": 12345.67,
+            "measuredDbfs": -48.029998779296875,
+            "pass": true,
+            "phase": -47,
+            "rate": 96000,
+            "targetDbfs": -48.03,
+            "test": "Sine fit",
+            "thdnDb": -152.1571807861328,
+            "window": "Rectangular"
+        },
+        {
+            "bandHz": [
+                0,
+                24000
+            ],
+            "errorDb": 0,
+            "excludeDc": true,
+            "frames": 96000,
+            "hz": 83.25,
+            "measuredDbfs": -83.5,
+            "pass": true,
+            "phase": 127,
+            "rate": 48000,
+            "targetDbfs": -83.5,
+            "test": "Sine fit",
+            "thdnDb": -151.2245330810547,
+            "window": "Rectangular"
+        },
+        {
+            "dc": 0.0010000012844102377,
+            "frames": 48000,
+            "harmonicHz": 2000,
+            "pass": true,
+            "rate": 48000,
+            "sourceHz": 1000,
+            "targetDb": -80,
+            "test": "THD+N with H2",
+            "thdDb": -79.99983978271484,
+            "thdnDb": -79.99983978271484
+        },
+        {
+            "cutoff": 0.97,
+            "dc": 0.99999997907085,
+            "fft": 65536,
+            "pass": true,
+            "passHz": [
+                20,
+                20000
+            ],
+            "passMaxDb": 0.00017105822618424934,
+            "passMinDb": -0.00012259523301810056,
+            "rateIn": 96000,
+            "rateOut": 48000,
+            "rippleDb": 0.0002936534592023499,
+            "stopAttenuationDb": 92.96682823925723,
+            "stopHz": [
+                26000,
+                48000
+            ],
+            "test": "SWR 64"
+        },
+        {
+            "cutoff": 0.955,
+            "dc": 0.9999999841497813,
+            "fft": 65536,
+            "pass": true,
+            "passHz": [
+                20,
+                20000
+            ],
+            "passMaxDb": 2.067928867174466e-07,
+            "passMinDb": -1.8612492166506547e-08,
+            "rateIn": 96000,
+            "rateOut": 48000,
+            "rippleDb": 2.2540537888395315e-07,
+            "stopAttenuationDb": 148.15185787580137,
+            "stopHz": [
+                26000,
+                48000
+            ],
+            "test": "SoXR 24"
+        },
+        {
+            "cutoff": 0.955,
+            "dc": 0.9999999966904897,
+            "fft": 65536,
+            "pass": true,
+            "passHz": [
+                20,
+                20000
+            ],
+            "passMaxDb": 9.739074951635826e-08,
+            "passMinDb": -4.0196378180759676e-08,
+            "rateIn": 96000,
+            "rateOut": 48000,
+            "rippleDb": 1.3758712769711795e-07,
+            "stopAttenuationDb": 151.0498782179413,
+            "stopHz": [
+                26000,
+                48000
+            ],
+            "test": "SoXR 33"
+        },
+        {
+            "autoAlign": false,
+            "channels": 2,
+            "frames": 55125,
+            "match": false,
+            "pass": true,
+            "peakLinear": 0,
+            "rate": 44100,
+            "rmsLinear": 0,
+            "test": "Identical null"
+        },
+        {
+            "A": 2095,
+            "B": 2001,
+            "correct": 13,
+            "draws": 4096,
+            "oneSided": 0.010635375976562517,
+            "pass": true,
+            "reference": 0.0106353759765625,
+            "seed": 638221,
+            "test": "ABX",
+            "transitions": 2019,
+            "trials": 16
+        },
+        {
+            "crest": 15.217493057250977,
+            "drBlocks": 10,
+            "drExpected": 5.538964310014087,
+            "drMeter": 5.538964109961157,
+            "lra": 13.695250672526855,
+            "lufs": -17.786561397464556,
+            "pass": true,
+            "plr": 11.765961555393023,
+            "psr": 8.05616079220585,
+            "psrWindows": 271,
+            "rmsPercentileRange": 13.979400634765625,
+            "rprExpected": 13.979400086720377,
+            "test": "Dynamics",
+            "truePeak": -6.020599842071533
+        }
+    ],
+    "suite": "bench",
+    "total": 11
+}

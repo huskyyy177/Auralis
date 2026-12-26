@@ -1,0 +1,2472 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Auralis | 测量精度报告</title>
+<style>
+:root{--bg:#f3f6f7;--paper:#fff;--text:#132331;--sub:#4a6070;--rule:#d0dce2;--accent:#006873;--pale:#dff4f4;--good:#006143;--bad:#9a3009;--plot:#037880;--line:#a5b7c4;--mark:#003a50;--shade:#f4f8fa}
+@media(prefers-color-scheme:dark){
+ :root{--bg:#101318;--paper:#191e25;--text:#eef6ff;--sub:#b3c4d5;--rule:#374758;--accent:#79e4eb;--pale:#123a42;--good:#7bebb4;--bad:#ffb292;--plot:#6dd6e2;--line:#667788;--mark:#dff8fc;--shade:#151b21}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.55 "Segoe UI","Microsoft YaHei UI",sans-serif;font-variant-numeric:tabular-nums}
+button,input,select{font:inherit;color:inherit}
+button,select,input{padding:7px 13px;border:1px solid var(--rule);border-radius:6px;background:var(--paper)}
+button,select,summary{cursor:pointer}
+button:hover,select:hover,summary:hover{color:var(--accent)}
+button:focus-visible,summary:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+button[aria-pressed=true]{box-shadow:inset 3px 0 0 var(--accent);color:var(--accent);background:var(--pale);font-weight:600}
+svg{display:block;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
+body>header{border-bottom:1px solid var(--rule);background:var(--paper)}
+.wrap,main{max-width:1180px;margin:auto;padding-inline:clamp(14px,3vw,36px)}
+.wrap,.row,.banner,.brand,.actions,summary{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.wrap,.row,.banner{justify-content:space-between}
+.wrap{padding-block:13px}
+.actions{gap:8px;font-size:14px}
+.brand{font-size:21px;letter-spacing:.3px;font-weight:650;gap:10px}
+.brand svg{color:var(--accent);width:30px}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(27px,3vw,35px);line-height:1.4;letter-spacing:.01em}
+h2,summary{font-size:18px;font-weight:600}
+h3{font-size:15px}
+p{color:var(--sub)}
+.banner{padding:32px 0 24px}
+.banner p{margin-top:6px}
+.big{font-size:32px;font-weight:600;color:var(--good);line-height:1.25;white-space:nowrap}
+.big small{font-size:15px;margin-left:12px;font-weight:500}
+section,details{background:var(--paper);border:1px solid var(--rule);border-radius:10px;margin-bottom:18px}
+.pad,summary{padding:20px clamp(14px,2vw,25px)}
+.pad .row{margin-bottom:14px}
+#kicker,.fine,.axis,.meta,.more{color:var(--sub);font-size:13px}
+#head,.group{display:grid;grid-template-columns:minmax(120px,1fr) minmax(0,3fr) 234px;gap:20px;align-items:center}
+#head{padding:8px 12px;color:var(--sub);font-size:13px}
+#head span:nth-child(2){text-align:center}
+#head span:last-child{text-align:right}
+.group{width:100%;border:0;border-top:1px solid var(--rule);border-radius:0;text-align:left;padding:12px}
+.group:hover{background:var(--shade)}
+.group[aria-pressed=true]{font-weight:400}
+.name{display:flex;gap:9px;align-items:baseline}
+.name b{font-size:15px;font-weight:600}
+.name small{font-size:12px;color:var(--sub)}
+.dist{display:flex;align-items:center;gap:11px}
+.axis{font-size:12px;width:40px;text-align:right}
+.axis:last-child{text-align:left}
+.lane{position:relative;flex:1;height:30px;background:linear-gradient(var(--line),var(--line)) center/100% 1px no-repeat}
+.lane:before,.lane:after,.zero{position:absolute;content:"";display:block;height:12px;top:9px;width:1px;background:var(--line)}
+.lane:before{left:0}.lane:after{right:0}
+.zero{height:30px;top:0;background:var(--mark)}
+.dot{background:var(--plot);width:6px;height:6px;display:block;position:absolute;transform:translate(-50%,-50%);border-radius:50%;opacity:.86}
+.extrema,.num,code,pre{font:14px/1.5 Consolas,"Cascadia Mono",monospace}
+.extrema{text-align:right;white-space:nowrap}
+.extrema small{font:13px "Segoe UI",sans-serif;color:var(--sub);min-width:28px;display:inline-block}
+#lfe{border-top:1px solid var(--rule);padding:13px 12px 0}
+#lfe button{border:0;padding:1px 3px;color:var(--accent);font-size:14px}
+.picks{display:flex;gap:6px;flex-wrap:wrap}
+.picks button{border-color:transparent;font-size:14px;padding:6px 10px}
+.picks button:hover,.group:hover{background:var(--pale)}
+#lookup{max-width:260px;width:100%;font-size:14px}
+#found{color:var(--sub);font-size:14px;flex-grow:1}
+#criterion{margin:0 0 12px}
+.scroll{overflow:auto}
+table{border-collapse:separate;border-spacing:0;width:100%;text-align:left;font-size:14px}
+th,td{border-bottom:1px solid var(--rule);padding:11px 9px;vertical-align:middle}
+th{color:var(--sub);font-weight:500;white-space:nowrap;background:var(--shade)}
+th:not(:first-child),td:not(:first-child){text-align:right}
+tr:last-child td{border-bottom:0}
+tr[aria-expanded=true]{background:var(--pale)}
+.num{white-space:nowrap}
+.tag{white-space:nowrap;font-size:13px}
+.case{padding:0;background:transparent;display:flex;align-items:center;gap:8px;border:0;border-radius:0;text-align:left;overflow-wrap:anywhere;font-size:14px}
+.case:before{content:"+";color:var(--accent);font-size:18px}
+tr[aria-expanded=true] .case:before{content:"−"}
+.ok{color:var(--good)}.err{color:var(--bad)}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;margin:8px 0 0;color:var(--text)}
+details>summary{list-style:none;justify-content:space-between;user-select:none}
+summary::-webkit-details-marker{display:none}
+summary:after{content:"＋";color:var(--accent)}
+details[open]>summary:after{content:"−"}
+.content{padding:0 clamp(14px,2vw,25px) 21px}
+.content p{margin:5px 0 16px}
+.content h3{margin:14px 0 4px}
+.content table{margin:14px 0}
+.content table td{white-space:nowrap}
+.content a{color:var(--accent)}
+footer{margin:24px 0 46px;line-height:1.75}
+#empty{padding:22px 0;text-align:center}
+[hidden]{display:none!important}
+@media(max-width:820px){#head{display:none}.group{grid-template-columns:1fr auto;gap:3px 8px;padding:10px 5px}
+.dist{grid-column:1/-1;grid-row:2}.axis{width:auto}.extrema{font-size:13px}.name{gap:5px}
+.actions{font-size:13px}th,td{padding:9px 7px}.case{min-width:185px}.banner{padding:24px 0 18px}}
+@media(max-width:490px){.group{grid-template-columns:1fr}.extrema{grid-row:2;text-align:left}.dist{grid-row:3}.actions{flex-grow:1}.actions button{flex:1}.big{font-size:25px}.banner p{font-size:14px}.name b{font-size:14px}#lookup{max-width:none}}
+@media print{ :root{--text:#111;--rule:#ccc;--sub:#333;--plot:#116567;--mark:#111;--bg:white;--paper:white;--shade:#fafafa;--good:#006143;--pale:#e9f7f7;--accent:#17495c}
+body{font-size:11pt;print-color-adjust:exact;-webkit-print-color-adjust:exact}.actions,.picks,#lookup,#export,#lfe button,.case:before{display:none}
+main,.wrap,.pad,.content{max-width:none;padding-inline:0}section,details{border:0}.group,td,th{break-inside:avoid}tr{break-inside:avoid}.scroll{overflow:visible}td,th,.case,.num,.tag{font-size:9pt;padding:5px 3px}.case{min-width:0}#head,.group{grid-template-columns:1fr 2fr auto;gap:12px}
+.extrema{font-size:11px}.name b{font-size:12px}.dist{grid-row:auto;grid-column:auto}.banner{padding-top:14px}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+<div class="brand"><svg viewBox="0 0 28 28" aria-hidden="true"><path d="M2 11v6 M6 7v14 M10 4v20 M14 9v10 M18 2v24 M22 8v12 M26 12v4"/></svg>Auralis</div>
+<div class="actions"><button id="language" type="button"></button><button id="json" type="button"></button><button id="print" type="button"></button></div>
+</div></header>
+<main>
+<div class="banner"><div><h1 id="title"></h1><p id="context"></p></div><div class="big" id="total"></div></div>
+<section class="pad">
+<div class="row"><h2 id="heading"></h2><span id="kicker"></span></div>
+<div id="head"></div>
+<div id="groups"></div>
+<div class="fine" id="lfe"></div>
+</section>
+<section class="pad">
+<div class="row"><h2 id="records"></h2><span id="found" aria-live="polite"></span><button id="export" type="button"></button></div>
+<div class="row"><div class="picks" id="picks"></div><input id="lookup" type="search" maxlength="120"></div>
+<p class="fine" id="criterion"></p>
+<div class="scroll"><table><thead id="headers"></thead><tbody id="rows"></tbody></table></div>
+<p id="empty" hidden></p>
+</section>
+<details id="methods"><summary></summary><div class="content"></div></details>
+<details id="supplement"><summary></summary><div class="content"></div></details>
+<footer id="notes" class="fine"></footer>
+</main>
+<script id="data" type="application/json">[{
+    "application": "1.0.0",
+    "date": "2026-12-26",
+    "failed": 0,
+    "results": [
+        {
+            "bits": 16,
+            "channels": 1,
+            "errorLU": 0.009473193569171201,
+            "frames": 5760000,
+            "integrated": -17.99052680643083,
+            "layout": "1 channels",
+            "lra": 0.0033147679187273127,
+            "maxM": -17.926684357790027,
+            "maxS": -17.980426840188176,
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -1.0245747566223145,
+            "target": -18,
+            "test": "02_1770-2_Comp_18LKFS_FrequencySweep.wav",
+            "truePeak": -1.016672134399414
+        },
+        {
+            "bits": 16,
+            "channels": 2,
+            "errorLU": 0.006491317102362615,
+            "frames": 1392001,
+            "integrated": -22.993508682897637,
+            "layout": "2 channels",
+            "lra": 8.993339406515588e-11,
+            "maxM": -22.993340251774136,
+            "maxS": -22.99334025205091,
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -11.90966510772705,
+            "target": -23,
+            "test": "03_1770-2_Comp_23LKFS_25Hz_2ch.wav",
+            "truePeak": -11.901655197143555
+        },
+        {
+            "bits": 16,
+            "channels": 2,
+            "errorLU": 0.00628201326973965,
+            "frames": 1392001,
+            "integrated": -22.99371798673026,
+            "layout": "2 channels",
+            "lra": 6.252776074688882e-12,
+            "maxM": -22.99362024497916,
+            "maxS": -22.993620244993906,
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -21.169538497924805,
+            "target": -23,
+            "test": "04_1770-2_Comp_23LKFS_100Hz_2ch.wav",
+            "truePeak": -21.161521911621094
+        },
+        {
+            "bits": 16,
+            "channels": 2,
+            "errorLU": 0.006364466223992338,
+            "frames": 1392001,
+            "integrated": -22.993635533776008,
+            "layout": "2 channels",
+            "lra": 5.3290705182007514e-14,
+            "maxM": -22.99363112535683,
+            "maxS": -22.993631125357634,
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -22.346725463867188,
+            "target": -23,
+            "test": "05_1770-2_Comp_23LKFS_500Hz_2ch.wav",
+            "truePeak": -22.343721389770508
+        },
+        {
+            "bits": 16,
+            "channels": 2,
+            "errorLU": 0.00642991857144537,
+            "frames": 1392001,
+            "integrated": -22.993570081428555,
+            "layout": "2 channels",
+            "lra": 4.973799150320701e-14,
+            "maxM": -22.993569037212353,
+            "maxS": -22.99356903721493,
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -22.999238967895508,
+            "target": -23,
+            "test": "06_1770-2_Comp_23LKFS_1000Hz_2ch.wav",
+            "truePeak": -22.999238967895508
+        },
+        {
+            "bits": 16,
+            "channels": 2,
+            "errorLU": 0.007471670645738726,
+            "frames": 1392001,
+            "integrated": -22.99252832935426,
+            "layout": "2 channels",
+            "lra": 1.7763568394002505e-14,
+            "maxM": -22.99252540832361,
+            "maxS": -22.992525408322646,
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -25.37410545349121,
+            "target": -23,
+            "test": "07_1770-2_Comp_23LKFS_2000Hz_2ch.wav",
+            "truePeak": -25.37410545349121
+        },
+        {
+            "bits": 16,
+            "channels": 2,
+            "errorLU": 0.006558585379284665,
+            "frames": 1392001,
+            "integrated": -22.993441414620715,
+            "layout": "2 channels",
+            "lra": 0,
+            "maxM": -22.993441326942655,
+            "maxS": -22.993441326944303,
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -26.346858978271484,
+            "target": -23,
+            "test": "08_1770-2_Comp_23LKFS_10000Hz_2ch.wav",
+            "truePeak": -25.97420883178711
+        },
+        {
+            "bits": 16,
+            "channels": 6,
+            "errorLU": 0.006867307405343581,
+            "frames": 1392001,
+            "integrated": -22.993132692594656,
+            "layout": "6 channels",
+            "lra": 7.815970093361102e-14,
+            "maxM": -22.993131648895996,
+            "maxS": -22.99313164889607,
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -19.988874435424805,
+            "target": -23,
+            "test": "09_1770-2_Comp_23LKFS_ChannelCheckCentre.wav",
+            "truePeak": -19.988874435424805
+        },
+        {
+            "bits": 16,
+            "channels": 6,
+            "errorLU": 0.006867307405343581,
+            "frames": 1392001,
+            "integrated": -22.993132692594656,
+            "layout": "6 channels",
+            "lra": 7.815970093361102e-14,
+            "maxM": -22.993131648895996,
+            "maxS": -22.99313164889607,
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -19.988874435424805,
+            "target": -23,
+            "test": "10_1770-2_Comp_23LKFS_ChannelCheckLeft.wav",
+            "truePeak": -19.988874435424805
+        },
+        {
+            "bits": 16,
+            "channels": 6,
+            "errorLU": 0,
+            "frames": 1392001,
+            "integrated": -180,
+            "layout": "6 channels",
+            "lra": 0,
+            "maxM": -180,
+            "maxS": -180,
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -18.15989875793457,
+            "target": -180,
+            "test": "11_1770-2_Comp_23LKFS_ChannelCheckLFE.wav",
+            "truePeak": -18.15201187133789
+        },
+        {
+            "bits": 16,
+            "channels": 6,
+            "errorLU": 0.00673627478480654,
+            "frames": 1392001,
+            "integrated": -22.993263725215193,
+            "layout": "6 channels",
+            "lra": 8.171241461241152e-14,
+            "maxM": -22.993262680908014,
+            "maxS": -22.99326268090963,
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -21.481380462646484,
+            "target": -23,
+            "test": "12_1770-2_Comp_23LKFS_ChannelCheckLs.wav",
+            "truePeak": -21.481380462646484
+        },
+        {
+            "bits": 16,
+            "channels": 6,
+            "errorLU": 0.006867307405343581,
+            "frames": 1392001,
+            "integrated": -22.993132692594656,
+            "layout": "6 channels",
+            "lra": 7.815970093361102e-14,
+            "maxM": -22.993131648895996,
+            "maxS": -22.99313164889607,
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -19.988874435424805,
+            "target": -23,
+            "test": "13_1770-2_Comp_23LKFS_ChannelCheckRight.wav",
+            "truePeak": -19.988874435424805
+        },
+        {
+            "bits": 16,
+            "channels": 6,
+            "errorLU": 0.00673627478480654,
+            "frames": 1392001,
+            "integrated": -22.993263725215193,
+            "layout": "6 channels",
+            "lra": 8.171241461241152e-14,
+            "maxM": -22.993262680908014,
+            "maxS": -22.99326268090963,
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -21.481380462646484,
+            "target": -23,
+            "test": "14_1770-2_Comp_23LKFS_ChannelCheckRs.wav",
+            "truePeak": -21.481380462646484
+        },
+        {
+            "bits": 16,
+            "channels": 6,
+            "errorLU": 0.006533758346929375,
+            "frames": 1392001,
+            "integrated": -22.99346624165307,
+            "layout": "6 channels",
+            "lra": 0.00011503870151585716,
+            "maxM": -22.992850220814912,
+            "maxS": -22.99338370386133,
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -15.00009822845459,
+            "target": -23,
+            "test": "15_1770-2_Comp_23LKFS_SummingTest.wav",
+            "truePeak": -14.992084503173828
+        },
+        {
+            "bits": 16,
+            "channels": 2,
+            "errorLU": 0.006451407348322391,
+            "frames": 1392001,
+            "integrated": -23.993548592651678,
+            "layout": "2 channels",
+            "lra": 1.1093348462054564e-10,
+            "maxM": -23.99338015552831,
+            "maxS": -23.993380155769383,
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -12.90911865234375,
+            "target": -24,
+            "test": "16_1770-2_Comp_24LKFS_25Hz_2ch.wav",
+            "truePeak": -12.901183128356934
+        },
+        {
+            "bits": 16,
+            "channels": 2,
+            "errorLU": 0.006347012395597318,
+            "frames": 1392001,
+            "integrated": -23.993652987604403,
+            "layout": "2 channels",
+            "lra": 5.496048061104375e-12,
+            "maxM": -23.993555243968313,
+            "maxS": -23.993555243982783,
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -22.16798210144043,
+            "target": -24,
+            "test": "17_1770-2_Comp_24LKFS_100Hz_2ch.wav",
+            "truePeak": -22.161460876464844
+        },
+        {
+            "bits": 16,
+            "channels": 2,
+            "errorLU": 0.0066183988772117175,
+            "frames": 1392001,
+            "integrated": -23.99338160112279,
+            "layout": "2 channels",
+            "lra": 2.0250467969162855e-13,
+            "maxM": -23.993377192798103,
+            "maxS": -23.993377192798494,
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -23.346797943115234,
+            "target": -24,
+            "test": "18_1770-2_Comp_24LKFS_500Hz_2ch.wav",
+            "truePeak": -23.342742919921875
+        },
+        {
+            "bits": 16,
+            "channels": 2,
+            "errorLU": 0.00622618449920509,
+            "frames": 1392001,
+            "integrated": -23.993773815500795,
+            "layout": "2 channels",
+            "lra": 8.881784197001252e-14,
+            "maxM": -23.993772770999573,
+            "maxS": -23.9937727710005,
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -24.00218963623047,
+            "target": -24,
+            "test": "19_1770-2_Comp_24LKFS_1000Hz_2ch.wav",
+            "truePeak": -24.00218963623047
+        },
+        {
+            "bits": 16,
+            "channels": 2,
+            "errorLU": 0.006522265231957647,
+            "frames": 1392001,
+            "integrated": -23.993477734768042,
+            "layout": "2 channels",
+            "lra": 2.842170943040401e-14,
+            "maxM": -23.993474814043463,
+            "maxS": -23.993474814044205,
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -26.37442398071289,
+            "target": -24,
+            "test": "20_1770-2_Comp_24LKFS_2000Hz_2ch.wav",
+            "truePeak": -26.37442398071289
+        },
+        {
+            "bits": 16,
+            "channels": 2,
+            "errorLU": 0.006311751539307409,
+            "frames": 1392001,
+            "integrated": -23.993688248460693,
+            "layout": "2 channels",
+            "lra": 0,
+            "maxM": -23.993688160894923,
+            "maxS": -23.993688160892642,
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -27.343116760253906,
+            "target": -24,
+            "test": "21_1770-2_Comp_24LKFS_10000Hz_2ch.wav",
+            "truePeak": -26.974990844726562
+        },
+        {
+            "bits": 16,
+            "channels": 6,
+            "errorLU": 0.006418827664166571,
+            "frames": 1392001,
+            "integrated": -23.993581172335833,
+            "layout": "6 channels",
+            "lra": 8.171241461241152e-14,
+            "maxM": -23.99358012760503,
+            "maxS": -23.993580127604123,
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -20.989450454711914,
+            "target": -24,
+            "test": "22_1770-2_Comp_24LKFS_ChannelCheckCentre.wav",
+            "truePeak": -20.989450454711914
+        },
+        {
+            "bits": 16,
+            "channels": 6,
+            "errorLU": 0.006418827664166571,
+            "frames": 1392001,
+            "integrated": -23.993581172335833,
+            "layout": "6 channels",
+            "lra": 8.171241461241152e-14,
+            "maxM": -23.99358012760503,
+            "maxS": -23.993580127604123,
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -20.989450454711914,
+            "target": -24,
+            "test": "23_1770-2_Comp_24LKFS_ChannelCheckLeft.wav",
+            "truePeak": -20.989450454711914
+        },
+        {
+            "bits": 16,
+            "channels": 6,
+            "errorLU": 0,
+            "frames": 1392001,
+            "integrated": -180,
+            "layout": "6 channels",
+            "lra": 0,
+            "maxM": -180,
+            "maxS": -180,
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -19.158855438232422,
+            "target": -180,
+            "test": "24_1770-2_Comp_24LKFS_ChannelCheckLFE.wav",
+            "truePeak": -19.15096664428711
+        },
+        {
+            "bits": 16,
+            "channels": 6,
+            "errorLU": 0.005392452552197113,
+            "frames": 1392001,
+            "integrated": -23.994607547447803,
+            "layout": "6 channels",
+            "lra": 9.592326932761353e-14,
+            "maxM": -23.994606503711083,
+            "maxS": -23.99460650370997,
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -22.483238220214844,
+            "target": -24,
+            "test": "25_1770-2_Comp_24LKFS_ChannelCheckLs.wav",
+            "truePeak": -22.483238220214844
+        },
+        {
+            "bits": 16,
+            "channels": 6,
+            "errorLU": 0.006418827664166571,
+            "frames": 1392001,
+            "integrated": -23.993581172335833,
+            "layout": "6 channels",
+            "lra": 8.171241461241152e-14,
+            "maxM": -23.99358012760503,
+            "maxS": -23.993580127604123,
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -20.989450454711914,
+            "target": -24,
+            "test": "26_1770-2_Comp_24LKFS_ChannelCheckRight.wav",
+            "truePeak": -20.989450454711914
+        },
+        {
+            "bits": 16,
+            "channels": 6,
+            "errorLU": 0.005392452552197113,
+            "frames": 1392001,
+            "integrated": -23.994607547447803,
+            "layout": "6 channels",
+            "lra": 9.592326932761353e-14,
+            "maxM": -23.994606503711083,
+            "maxS": -23.99460650370997,
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -22.483238220214844,
+            "target": -24,
+            "test": "27_1770-2_Comp_24LKFS_ChannelCheckRs.wav",
+            "truePeak": -22.483238220214844
+        },
+        {
+            "bits": 16,
+            "channels": 6,
+            "errorLU": 0.0064424299902405835,
+            "frames": 1392001,
+            "integrated": -23.99355757000976,
+            "layout": "6 channels",
+            "lra": 0.00011610468120792916,
+            "maxM": -23.992942934601988,
+            "maxS": -23.993474324701868,
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -16.00063133239746,
+            "target": -24,
+            "test": "28_1770-2_Comp_24LKFS_SummingTest.wav",
+            "truePeak": -15.992794036865234
+        },
+        {
+            "bits": 16,
+            "channels": 2,
+            "errorLU": 0.04844451893491453,
+            "frames": 192000,
+            "integrated": -69.45155548106509,
+            "layout": "2 channels",
+            "lra": 0,
+            "maxM": -69.45142212547131,
+            "maxS": -72.40698273591325,
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -69.48114776611328,
+            "target": -69.5,
+            "test": "29_1770-2_Comp_AbsGateTest.wav",
+            "truePeak": -69.4317855834961
+        },
+        {
+            "bits": 16,
+            "channels": 2,
+            "errorLU": -0.028804577075339566,
+            "frames": 192000,
+            "integrated": -10.02880457707534,
+            "layout": "2 channels",
+            "lra": 8.212842937282971e-06,
+            "maxM": -7.09335629171546,
+            "maxS": -10.43688229973884,
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -7.100228309631348,
+            "target": -10,
+            "test": "30_1770-2_Comp_RelGateTest.wav",
+            "truePeak": -7.100228309631348
+        },
+        {
+            "bits": 16,
+            "channels": 8,
+            "errorLU": -6.705962266551069e-05,
+            "frames": 1392001,
+            "integrated": -24.000067059622666,
+            "layout": "8 channels",
+            "lra": 0.0001394551510003339,
+            "maxM": -23.999306451570636,
+            "maxS": -23.99995794666143,
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -15.9989595413208,
+            "target": -24,
+            "test": "41_1770Conf-24LKFS-8channel.wav",
+            "truePeak": -15.991695404052734
+        },
+        {
+            "bits": 16,
+            "channels": 8,
+            "errorLU": 1.6082118239779675e-05,
+            "frames": 1392001,
+            "integrated": -22.99998391788176,
+            "layout": "8 channels",
+            "lra": 0.00013158240023258827,
+            "maxM": -22.99928535922217,
+            "maxS": -22.999890863595336,
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -15.9989595413208,
+            "target": -23,
+            "test": "42_1770Conf-23LKFS-8channel.wav",
+            "truePeak": -15.991695404052734
+        },
+        {
+            "bits": 16,
+            "channels": 10,
+            "errorLU": -0.0009398370650366417,
+            "frames": 1392001,
+            "integrated": -24.000939837065037,
+            "layout": "10 channels",
+            "lra": 0.00015276756431248373,
+            "maxM": -24.00021702176053,
+            "maxS": -24.00083458803589,
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -15.9989595413208,
+            "target": -24,
+            "test": "43_1770Conf-24LKFS-10channel.wav",
+            "truePeak": -15.991695404052734
+        },
+        {
+            "bits": 16,
+            "channels": 10,
+            "errorLU": -0.0008130783744384473,
+            "frames": 1392001,
+            "integrated": -23.00081307837444,
+            "layout": "10 channels",
+            "lra": 0.00015102342212358622,
+            "maxM": -23.00007992450159,
+            "maxS": -23.000707265296196,
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -14.998607635498047,
+            "target": -23,
+            "test": "44_1770Conf-23LKFS-10channel.wav",
+            "truePeak": -14.991339683532715
+        },
+        {
+            "bits": 16,
+            "channels": 12,
+            "errorLU": -0.0010551772372231483,
+            "frames": 1392001,
+            "integrated": -24.001055177237223,
+            "layout": "12 channels",
+            "lra": 0.00016622021417589394,
+            "maxM": -24.00028968292985,
+            "maxS": -24.00094540784082,
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -15.9989595413208,
+            "target": -24,
+            "test": "45_1770Conf-24LKFS-12channel.wav",
+            "truePeak": -15.991695404052734
+        },
+        {
+            "bits": 16,
+            "channels": 12,
+            "errorLU": -0.0009494657918658334,
+            "frames": 1392001,
+            "integrated": -23.000949465791866,
+            "layout": "12 channels",
+            "lra": 0.00016479756388676492,
+            "maxM": -23.000187333223312,
+            "maxS": -23.000840770829907,
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -14.998607635498047,
+            "target": -23,
+            "test": "46_1770Conf-23LKFS-12channel.wav",
+            "truePeak": -14.991339683532715
+        },
+        {
+            "bits": 16,
+            "channels": 24,
+            "errorLU": -0.0013454840421083247,
+            "frames": 1392001,
+            "integrated": -24.00134548404211,
+            "layout": "24 channels",
+            "lra": 0.0002013055865219826,
+            "maxM": -24.000413282135924,
+            "maxS": -24.00122065964701,
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -15.9989595413208,
+            "target": -24,
+            "test": "47_1770Conf-24LKFS-24channel.wav",
+            "truePeak": -15.991695404052734
+        },
+        {
+            "bits": 16,
+            "channels": 24,
+            "errorLU": -0.0013018105531479307,
+            "frames": 1392001,
+            "integrated": -23.001301810553148,
+            "layout": "24 channels",
+            "lra": 0.00019992562819481918,
+            "maxM": -23.000349386622037,
+            "maxS": -23.001177812608258,
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -14.998607635498047,
+            "target": -23,
+            "test": "48_1770Conf-23LKFS-24channel.wav",
+            "truePeak": -14.991339683532715
+        }
+    ],
+    "suite": "itu",
+    "total": 37
+},{
+    "application": "1.0.0",
+    "date": "2026-12-26",
+    "failed": 0,
+    "results": [
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 16,
+            "channels": 2,
+            "delta": 0.0464451485795756,
+            "frames": 960000,
+            "integrated": -22.953554851420424,
+            "layout": "2 channels",
+            "lra": 1.6760271275728655e-05,
+            "maxM": -22.953513717727027,
+            "maxS": -22.95353905380483,
+            "metric": "integrated",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -22.93582534790039,
+            "target": -23,
+            "test": "seq-3341-1-16bit.wav",
+            "truePeak": -22.93582534790039
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": 0.006661240050171102,
+            "frames": 192000,
+            "integrated": -23.21604863275904,
+            "layout": "2 channels",
+            "lra": 1.7608254871466258,
+            "maxM": -22.99328977271127,
+            "maxS": -22.99333875994983,
+            "metric": "maxS",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -23,
+            "target": -23,
+            "test": "seq-3341-10-1-24bit.wav",
+            "truePeak": -23
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": -0.06625950269389236,
+            "frames": 256800,
+            "integrated": -23.53688412327261,
+            "layout": "2 channels",
+            "lra": 2.057646117135878,
+            "maxM": -22.99328977696637,
+            "maxS": -23.066259502693892,
+            "metric": "maxS",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -23,
+            "target": -23,
+            "test": "seq-3341-10-10-24bit.wav",
+            "truePeak": -23
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": 0.006661244055621296,
+            "frames": 264000,
+            "integrated": -23.407242165582755,
+            "layout": "2 channels",
+            "lra": 2.2186040836777288,
+            "maxM": -22.993289776966435,
+            "maxS": -22.99333875594438,
+            "metric": "maxS",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -23,
+            "target": -23,
+            "test": "seq-3341-10-11-24bit.wav",
+            "truePeak": -23
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": -0.06625950269384973,
+            "frames": 271200,
+            "integrated": -23.53688412327261,
+            "layout": "2 channels",
+            "lra": 2.9292441546287193,
+            "maxM": -22.993289776966307,
+            "maxS": -23.06625950269385,
+            "metric": "maxS",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -23,
+            "target": -23,
+            "test": "seq-3341-10-12-24bit.wav",
+            "truePeak": -23
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": 0.006661244055433002,
+            "frames": 278400,
+            "integrated": -23.4072421655828,
+            "layout": "2 channels",
+            "lra": 3.6798998704865014,
+            "maxM": -22.993289776966385,
+            "maxS": -22.993338755944567,
+            "metric": "maxS",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -23,
+            "target": -23,
+            "test": "seq-3341-10-13-24bit.wav",
+            "truePeak": -23
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": -0.06625950269393499,
+            "frames": 285600,
+            "integrated": -23.536884123272547,
+            "layout": "2 channels",
+            "lra": 4.486471405767421,
+            "maxM": -22.993289776966282,
+            "maxS": -23.066259502693935,
+            "metric": "maxS",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -23,
+            "target": -23,
+            "test": "seq-3341-10-14-24bit.wav",
+            "truePeak": -23
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": 0.006661244055493398,
+            "frames": 292800,
+            "integrated": -23.40724216558273,
+            "layout": "2 channels",
+            "lra": 5.081644747248273,
+            "maxM": -22.993289776966183,
+            "maxS": -22.993338755944507,
+            "metric": "maxS",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -23,
+            "target": -23,
+            "test": "seq-3341-10-15-24bit.wav",
+            "truePeak": -23
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": -0.06625950269389236,
+            "frames": 300000,
+            "integrated": -23.536884123272568,
+            "layout": "2 channels",
+            "lra": 5.642828021855699,
+            "maxM": -22.99328977696629,
+            "maxS": -23.066259502693892,
+            "metric": "maxS",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -23,
+            "target": -23,
+            "test": "seq-3341-10-16-24bit.wav",
+            "truePeak": -23
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": 0.00666124405544366,
+            "frames": 307200,
+            "integrated": -23.407242165582794,
+            "layout": "2 channels",
+            "lra": 6.368371324205366,
+            "maxM": -22.993289776966268,
+            "maxS": -22.993338755944556,
+            "metric": "maxS",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -23,
+            "target": -23,
+            "test": "seq-3341-10-17-24bit.wav",
+            "truePeak": -23
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": -0.0662595026939492,
+            "frames": 314400,
+            "integrated": -23.536884123272575,
+            "layout": "2 channels",
+            "lra": 7.5335749257038245,
+            "maxM": -22.99328977696636,
+            "maxS": -23.06625950269395,
+            "metric": "maxS",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -23,
+            "target": -23,
+            "test": "seq-3341-10-18-24bit.wav",
+            "truePeak": -23
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": 0.006661244055433002,
+            "frames": 321600,
+            "integrated": -23.407242165582783,
+            "layout": "2 channels",
+            "lra": 9.542851569632123,
+            "maxM": -22.993289776966268,
+            "maxS": -22.993338755944567,
+            "metric": "maxS",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -23,
+            "target": -23,
+            "test": "seq-3341-10-19-24bit.wav",
+            "truePeak": -23
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": -0.06625950269379643,
+            "frames": 199200,
+            "integrated": -23.34656699791633,
+            "layout": "2 channels",
+            "lra": 1.2239781936566914,
+            "maxM": -22.993289776966378,
+            "maxS": -23.066259502693796,
+            "metric": "maxS",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -23,
+            "target": -23,
+            "test": "seq-3341-10-2-24bit.wav",
+            "truePeak": -23
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": -0.0662595026939492,
+            "frames": 328800,
+            "integrated": -23.536884123272614,
+            "layout": "2 channels",
+            "lra": 12.788351560638628,
+            "maxM": -22.993289776966208,
+            "maxS": -23.06625950269395,
+            "metric": "maxS",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -23,
+            "target": -23,
+            "test": "seq-3341-10-20-24bit.wav",
+            "truePeak": -23
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": 0.006661244055582216,
+            "frames": 206400,
+            "integrated": -23.407242165584773,
+            "layout": "2 channels",
+            "lra": 0.696274100795744,
+            "maxM": -22.993289776966265,
+            "maxS": -22.993338755944418,
+            "metric": "maxS",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -23,
+            "target": -23,
+            "test": "seq-3341-10-3-24bit.wav",
+            "truePeak": -23
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": -0.06625950269384973,
+            "frames": 213600,
+            "integrated": -23.536884123272582,
+            "layout": "2 channels",
+            "lra": 0.17365578114820224,
+            "maxM": -22.993289776966343,
+            "maxS": -23.06625950269385,
+            "metric": "maxS",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -23,
+            "target": -23,
+            "test": "seq-3341-10-4-24bit.wav",
+            "truePeak": -23
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": 0.006661244055596427,
+            "frames": 220800,
+            "integrated": -23.407242165582783,
+            "layout": "2 channels",
+            "lra": 0.3477068553475462,
+            "maxM": -22.99328977696627,
+            "maxS": -22.993338755944404,
+            "metric": "maxS",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -23,
+            "target": -23,
+            "test": "seq-3341-10-5-24bit.wav",
+            "truePeak": -23
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": -0.06625950269386038,
+            "frames": 228000,
+            "integrated": -23.536884123272614,
+            "layout": "2 channels",
+            "lra": 0.8715887930494581,
+            "maxM": -22.993289776966396,
+            "maxS": -23.06625950269386,
+            "metric": "maxS",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -23,
+            "target": -23,
+            "test": "seq-3341-10-6-24bit.wav",
+            "truePeak": -23
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": 0.006661244055550242,
+            "frames": 235200,
+            "integrated": -23.407242165582765,
+            "layout": "2 channels",
+            "lra": 1.4018759843595632,
+            "maxM": -22.993289776966396,
+            "maxS": -22.99333875594445,
+            "metric": "maxS",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -23,
+            "target": -23,
+            "test": "seq-3341-10-7-24bit.wav",
+            "truePeak": -23
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": -0.06625950269377512,
+            "frames": 242400,
+            "integrated": -23.53688412327256,
+            "layout": "2 channels",
+            "lra": 1.7978944320484587,
+            "maxM": -22.993289776966304,
+            "maxS": -23.066259502693775,
+            "metric": "maxS",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -23,
+            "target": -23,
+            "test": "seq-3341-10-8-24bit.wav",
+            "truePeak": -23
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": 0.006661244055546689,
+            "frames": 249600,
+            "integrated": -23.407242165582776,
+            "layout": "2 channels",
+            "lra": 1.9188785302335454,
+            "maxM": -22.993289776966336,
+            "maxS": -22.993338755944453,
+            "metric": "maxS",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -23,
+            "target": -23,
+            "test": "seq-3341-10-9-24bit.wav",
+            "truePeak": -23
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": 0.006401490199230864,
+            "frames": 67200,
+            "integrated": -25.03433772758746,
+            "layout": "2 channels",
+            "lra": 0,
+            "maxM": -22.99359850980077,
+            "maxS": -180,
+            "metric": "maxM",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -23,
+            "target": -23,
+            "test": "seq-3341-13-1-24bit.wav",
+            "truePeak": -23
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": 0.006401520241396952,
+            "frames": 75840,
+            "integrated": -25.151788859575255,
+            "layout": "2 channels",
+            "lra": 0,
+            "maxM": -22.993598479758603,
+            "maxS": -180,
+            "metric": "maxM",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -23,
+            "target": -23,
+            "test": "seq-3341-13-10-24bit.wav.wav",
+            "truePeak": -23
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": 0.006401520241389846,
+            "frames": 76800,
+            "integrated": -25.034551001343164,
+            "layout": "2 channels",
+            "lra": 0,
+            "maxM": -22.99359847975861,
+            "maxS": -180,
+            "metric": "maxM",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -23,
+            "target": -23,
+            "test": "seq-3341-13-11-24bit.wav.wav",
+            "truePeak": -23
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": 0.006401520241659853,
+            "frames": 77760,
+            "integrated": -25.034551001338123,
+            "layout": "2 channels",
+            "lra": 0,
+            "maxM": -22.99359847975834,
+            "maxS": -180,
+            "metric": "maxM",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -23,
+            "target": -23,
+            "test": "seq-3341-13-12-24bit.wav.wav",
+            "truePeak": -23
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": 0.0064015202414999806,
+            "frames": 78720,
+            "integrated": -25.589662053466416,
+            "layout": "2 channels",
+            "lra": 0,
+            "maxM": -22.9935984797585,
+            "maxS": -180,
+            "metric": "maxM",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -23,
+            "target": -23,
+            "test": "seq-3341-13-13-24bit.wav.wav",
+            "truePeak": -23
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": 0.006401520241535508,
+            "frames": 79680,
+            "integrated": -25.53362338476777,
+            "layout": "2 channels",
+            "lra": 0,
+            "maxM": -22.993598479758464,
+            "maxS": -180,
+            "metric": "maxM",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -23,
+            "target": -23,
+            "test": "seq-3341-13-14-24bit.wav.wav",
+            "truePeak": -23
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": 0.0064015202416740635,
+            "frames": 80640,
+            "integrated": -25.478297279441563,
+            "layout": "2 channels",
+            "lra": 0,
+            "maxM": -22.993598479758326,
+            "maxS": -180,
+            "metric": "maxM",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -23,
+            "target": -23,
+            "test": "seq-3341-13-15-24bit.wav.wav",
+            "truePeak": -23
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": 0.006401520241468006,
+            "frames": 81600,
+            "integrated": -25.423803144617114,
+            "layout": "2 channels",
+            "lra": 0,
+            "maxM": -22.993598479758532,
+            "maxS": -180,
+            "metric": "maxM",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -23,
+            "target": -23,
+            "test": "seq-3341-13-16-24bit.wav.wav",
+            "truePeak": -23
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": 0.006401520241404057,
+            "frames": 82560,
+            "integrated": -26.003664008635948,
+            "layout": "2 channels",
+            "lra": 0,
+            "maxM": -22.993598479758596,
+            "maxS": -180,
+            "metric": "maxM",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -23,
+            "target": -23,
+            "test": "seq-3341-13-17-24bit.wav.wav",
+            "truePeak": -23
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": 0.006401520241382741,
+            "frames": 83520,
+            "integrated": -26.003664008635763,
+            "layout": "2 channels",
+            "lra": 0,
+            "maxM": -22.993598479758617,
+            "maxS": -180,
+            "metric": "maxM",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -23,
+            "target": -23,
+            "test": "seq-3341-13-18-24bit.wav.wav",
+            "truePeak": -23
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": 0.006401520241279712,
+            "frames": 84480,
+            "integrated": -26.0036640086267,
+            "layout": "2 channels",
+            "lra": 0,
+            "maxM": -22.99359847975872,
+            "maxS": -180,
+            "metric": "maxM",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -23,
+            "target": -23,
+            "test": "seq-3341-13-19-24bit.wav.wav",
+            "truePeak": -23
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": 0.0064015206191427865,
+            "frames": 68160,
+            "integrated": -24.86401054454714,
+            "layout": "2 channels",
+            "lra": 0,
+            "maxM": -22.993598479380857,
+            "maxS": -180,
+            "metric": "maxM",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -23,
+            "target": -23,
+            "test": "seq-3341-13-2-24bit.wav",
+            "truePeak": -23
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": 0.006401520241404057,
+            "frames": 85440,
+            "integrated": -25.47829727942654,
+            "layout": "2 channels",
+            "lra": 0,
+            "maxM": -22.993598479758596,
+            "maxS": -180,
+            "metric": "maxM",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -23,
+            "target": -23,
+            "test": "seq-3341-13-20-24bit.wav.wav",
+            "truePeak": -23
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": 0.006401520252616422,
+            "frames": 69120,
+            "integrated": -25.511191234265837,
+            "layout": "2 channels",
+            "lra": 0,
+            "maxM": -22.993598479747384,
+            "maxS": -180,
+            "metric": "maxM",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -23,
+            "target": -23,
+            "test": "seq-3341-13-3-24bit.wav.wav",
+            "truePeak": -23
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": 0.0064015202417486705,
+            "frames": 70080,
+            "integrated": -25.284562948191855,
+            "layout": "2 channels",
+            "lra": 0,
+            "maxM": -22.99359847975825,
+            "maxS": -180,
+            "metric": "maxM",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -23,
+            "target": -23,
+            "test": "seq-3341-13-4-24bit.wav.wav",
+            "truePeak": -23
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": 0.006401520241489322,
+            "frames": 71040,
+            "integrated": -25.06917492537718,
+            "layout": "2 channels",
+            "lra": 0,
+            "maxM": -22.99359847975851,
+            "maxS": -180,
+            "metric": "maxM",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -23,
+            "target": -23,
+            "test": "seq-3341-13-5-24bit.wav.wav",
+            "truePeak": -23
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": 0.006401520241439584,
+            "frames": 72000,
+            "integrated": -24.86413359306651,
+            "layout": "2 channels",
+            "lra": 0,
+            "maxM": -22.99359847975856,
+            "maxS": -180,
+            "metric": "maxM",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -23,
+            "target": -23,
+            "test": "seq-3341-13-6-24bit.wav.wav",
+            "truePeak": -23
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": 0.006401520241382741,
+            "frames": 72960,
+            "integrated": -24.79782829659639,
+            "layout": "2 channels",
+            "lra": 0,
+            "maxM": -22.993598479758617,
+            "maxS": -180,
+            "metric": "maxM",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -23,
+            "target": -23,
+            "test": "seq-3341-13-7-24bit.wav.wav",
+            "truePeak": -23
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": 0.0064015202415745875,
+            "frames": 73920,
+            "integrated": -25.396522650344654,
+            "layout": "2 channels",
+            "lra": 0,
+            "maxM": -22.993598479758425,
+            "maxS": -180,
+            "metric": "maxM",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -23,
+            "target": -23,
+            "test": "seq-3341-13-8-24bit.wav.wav",
+            "truePeak": -23
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": 0.006401520241531955,
+            "frames": 74880,
+            "integrated": -25.27243281311318,
+            "layout": "2 channels",
+            "lra": 0,
+            "maxM": -22.993598479758468,
+            "maxS": -180,
+            "metric": "maxM",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -23,
+            "target": -23,
+            "test": "seq-3341-13-9-24bit.wav.wav",
+            "truePeak": -23
+        },
+        {
+            "acceptance": [
+                -0.4,
+                0.2
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": -0.0002651214599609375,
+            "frames": 153600,
+            "integrated": -2.6988090120352544,
+            "layout": "2 channels",
+            "lra": 0,
+            "maxM": -2.6486009901129353,
+            "maxS": -2.6486009901259875,
+            "metric": "truePeak",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -6.000265121459961,
+            "target": -6,
+            "test": "seq-3341-15-24bit.wav.wav",
+            "truePeak": -6.000265121459961
+        },
+        {
+            "acceptance": [
+                -0.4,
+                0.2
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": -0.03336381912231445,
+            "frames": 153600,
+            "integrated": -2.698810083498804,
+            "layout": "2 channels",
+            "lra": 0,
+            "maxM": -2.648602063943795,
+            "maxS": -2.6486020644605315,
+            "metric": "truePeak",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -9.010565757751465,
+            "target": -6,
+            "test": "seq-3341-16-24bit.wav.wav",
+            "truePeak": -6.0333638191223145
+        },
+        {
+            "acceptance": [
+                -0.4,
+                0.2
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": 0.014895915985107422,
+            "frames": 153600,
+            "integrated": -2.702062227392755,
+            "layout": "2 channels",
+            "lra": 0,
+            "maxM": -2.6518534082444796,
+            "maxS": -2.651854224582548,
+            "metric": "truePeak",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -7.2496514320373535,
+            "target": -6,
+            "test": "seq-3341-17-24bit.wav.wav",
+            "truePeak": -5.985104084014893
+        },
+        {
+            "acceptance": [
+                -0.4,
+                0.2
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": 0.0016274452209472656,
+            "frames": 153600,
+            "integrated": -2.711950585629127,
+            "layout": "2 channels",
+            "lra": 0,
+            "maxM": -2.6617425701827893,
+            "maxS": -2.6617425736040974,
+            "metric": "truePeak",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -6.687958717346191,
+            "target": -6,
+            "test": "seq-3341-18-24bit.wav.wav",
+            "truePeak": -5.998372554779053
+        },
+        {
+            "acceptance": [
+                -0.4,
+                0.2
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": -0.023380517959594727,
+            "frames": 153600,
+            "integrated": 6.311172916969992,
+            "layout": "2 channels",
+            "lra": 0,
+            "maxM": 6.361380934079679,
+            "maxS": 6.361380933574115,
+            "metric": "truePeak",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -0.0005829715519212186,
+            "target": 3,
+            "test": "seq-3341-19-24bit.wav.wav",
+            "truePeak": 2.9766194820404053
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 16,
+            "channels": 2,
+            "delta": 0.040141092276186896,
+            "frames": 960000,
+            "integrated": -32.95985890772381,
+            "layout": "2 channels",
+            "lra": 4.665561112915384e-05,
+            "maxM": -32.95970321418726,
+            "maxS": -32.95982360168665,
+            "metric": "integrated",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -32.75006103515625,
+            "target": -33,
+            "test": "seq-3341-2-16bit.wav",
+            "truePeak": -32.74186325073242
+        },
+        {
+            "acceptance": [
+                -0.4,
+                0.2
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": -0.1301831305027008,
+            "frames": 153604,
+            "integrated": -2.7016676256779713,
+            "layout": "2 channels",
+            "lra": 0,
+            "maxM": -2.649266462215587,
+            "maxS": -2.651510241205538,
+            "metric": "truePeak",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -0.1301831305027008,
+            "target": 0,
+            "test": "seq-3341-20-24bit.wav.wav",
+            "truePeak": -0.1301831305027008
+        },
+        {
+            "acceptance": [
+                -0.4,
+                0.2
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": -0.08592705428600311,
+            "frames": 153604,
+            "integrated": -2.701655600994417,
+            "layout": "2 channels",
+            "lra": 0,
+            "maxM": -2.649150509472622,
+            "maxS": -2.651494882327091,
+            "metric": "truePeak",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -0.46416354179382324,
+            "target": 0,
+            "test": "seq-3341-21-24bit.wav.wav",
+            "truePeak": -0.08592705428600311
+        },
+        {
+            "acceptance": [
+                -0.4,
+                0.2
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": -0.1814383566379547,
+            "frames": 153604,
+            "integrated": -2.7016440793286014,
+            "layout": "2 channels",
+            "lra": 0,
+            "maxM": -2.6490421136695903,
+            "maxS": -2.651480254756971,
+            "metric": "truePeak",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -2.507420063018799,
+            "target": 0,
+            "test": "seq-3341-22-24bit.wav.wav",
+            "truePeak": -0.1814383566379547
+        },
+        {
+            "acceptance": [
+                -0.4,
+                0.2
+            ],
+            "bits": 24,
+            "channels": 2,
+            "delta": -0.08592600375413895,
+            "frames": 153604,
+            "integrated": -2.70163673694076,
+            "layout": "2 channels",
+            "lra": 0,
+            "maxM": -2.6489638322684126,
+            "maxS": -2.6514708713756803,
+            "metric": "truePeak",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -0.4641624391078949,
+            "target": 0,
+            "test": "seq-3341-23-24bit.wav.wav",
+            "truePeak": -0.08592600375413895
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 16,
+            "channels": 2,
+            "delta": -0.014141652728294929,
+            "frames": 3840000,
+            "integrated": -23.014141652728295,
+            "layout": "2 channels",
+            "lra": 12.99809034725779,
+            "maxM": -22.993562117549008,
+            "maxS": -22.99356903721493,
+            "metric": "integrated",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -22.999238967895508,
+            "target": -23,
+            "test": "seq-3341-3-16bit-v02.wav",
+            "truePeak": -22.999238967895508
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 16,
+            "channels": 2,
+            "delta": -0.014141652728344667,
+            "frames": 4800000,
+            "integrated": -23.014141652728345,
+            "layout": "2 channels",
+            "lra": 12.998090347257865,
+            "maxM": -22.99356211754919,
+            "maxS": -22.9935690372149,
+            "metric": "integrated",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -22.999238967895508,
+            "target": -23,
+            "test": "seq-3341-4-16bit-v02.wav",
+            "truePeak": -22.999238967895508
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 16,
+            "channels": 2,
+            "delta": 0.02097085899375628,
+            "frames": 2884800,
+            "integrated": -22.979029141006244,
+            "layout": "2 channels",
+            "lra": 6.001408982219228,
+            "maxM": -19.993195712934934,
+            "maxS": -19.99320009293109,
+            "metric": "integrated",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -19.999469757080078,
+            "target": -23,
+            "test": "seq-3341-5-16bit-v02.wav",
+            "truePeak": -19.999469757080078
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 16,
+            "channels": 5,
+            "delta": -0.017156275006019683,
+            "frames": 960000,
+            "integrated": -23.01715627500602,
+            "layout": "5 channels",
+            "lra": 3.907985046680551e-14,
+            "maxM": -23.017145726262868,
+            "maxS": -23.01715475354045,
+            "metric": "integrated",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -24.00218963623047,
+            "target": -23,
+            "test": "seq-3341-6-5channels-16bit.wav",
+            "truePeak": -24.00218963623047
+        },
+        {
+            "acceptance": [
+                -0.1,
+                0.1
+            ],
+            "bits": 16,
+            "channels": 6,
+            "delta": -0.017156275006019683,
+            "frames": 960000,
+            "integrated": -23.01715627500602,
+            "layout": "5.1",
+            "lra": 3.907985046680551e-14,
+            "maxM": -23.017145726262868,
+            "maxS": -23.01715475354045,
+            "metric": "integrated",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -24.00218963623047,
+            "target": -23,
+            "test": "seq-3341-6-6channels-WAVEEX-16bit.wav",
+            "truePeak": -24.00218963623047
+        },
+        {
+            "acceptance": [
+                -1,
+                1
+            ],
+            "bits": 16,
+            "channels": 2,
+            "delta": 0.0011054883291343742,
+            "frames": 1920000,
+            "integrated": -22.589670945418654,
+            "layout": "2 channels",
+            "lra": 10.001105488329134,
+            "maxM": -19.993191065756555,
+            "maxS": -19.993200092931144,
+            "metric": "lra",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -19.999469757080078,
+            "target": 10,
+            "test": "seq-3342-1-16bit.wav",
+            "truePeak": -19.999469757080078
+        },
+        {
+            "acceptance": [
+                -1,
+                1
+            ],
+            "bits": 16,
+            "channels": 2,
+            "delta": -0.0006265948477821581,
+            "frames": 1920000,
+            "integrated": -16.810668865067914,
+            "layout": "2 channels",
+            "lra": 4.999373405152218,
+            "maxM": -14.993822859091265,
+            "maxS": -14.993826687778938,
+            "metric": "lra",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -15.00009822845459,
+            "target": 5,
+            "test": "seq-3342-2-16bit.wav",
+            "truePeak": -15.00009822845459
+        },
+        {
+            "acceptance": [
+                -1,
+                1
+            ],
+            "bits": 16,
+            "channels": 2,
+            "delta": -0.004935932216884709,
+            "frames": 1920000,
+            "integrated": -20.025572254435637,
+            "layout": "2 channels",
+            "lra": 19.995064067783115,
+            "maxM": -19.993192013495793,
+            "maxS": -19.993200092931065,
+            "metric": "lra",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -19.999469757080078,
+            "target": 20,
+            "test": "seq-3342-3-16bit.wav",
+            "truePeak": -19.999469757080078
+        },
+        {
+            "acceptance": [
+                -1,
+                1
+            ],
+            "bits": 16,
+            "channels": 2,
+            "delta": -0.0007260622765450364,
+            "frames": 4800000,
+            "integrated": -24.491749080120638,
+            "layout": "2 channels",
+            "lra": 14.999273937723455,
+            "maxM": -19.993192743504416,
+            "maxS": -19.993200092931097,
+            "metric": "lra",
+            "pass": true,
+            "rate": 48000,
+            "samplePeak": -19.999469757080078,
+            "target": 15,
+            "test": "seq-3342-4-16bit.wav",
+            "truePeak": -19.999469757080078
+        }
+    ],
+    "suite": "ebu",
+    "total": 60
+},{
+    "application": "1.0.0",
+    "date": "2026-12-26",
+    "failed": 0,
+    "results": [
+        {
+            "bandHz": [
+                0,
+                24000
+            ],
+            "errorDb": -1.1920928955078125e-07,
+            "excludeDc": true,
+            "frames": 48000,
+            "hz": 1000,
+            "measuredDbfs": -1.0000001192092896,
+            "pass": true,
+            "phase": 0,
+            "rate": 48000,
+            "targetDbfs": -1,
+            "test": "Sine fit",
+            "thdnDb": -156.65728759765625,
+            "window": "Rectangular"
+        },
+        {
+            "bandHz": [
+                0,
+                22050
+            ],
+            "errorDb": 0,
+            "excludeDc": true,
+            "frames": 37485,
+            "hz": 613.125,
+            "measuredDbfs": -22.5,
+            "pass": true,
+            "phase": 31.2,
+            "rate": 44100,
+            "targetDbfs": -22.5,
+            "test": "Sine fit",
+            "thdnDb": -150.8662872314453,
+            "window": "Rectangular"
+        },
+        {
+            "bandHz": [
+                0,
+                48000
+            ],
+            "errorDb": 1.2207031261368684e-06,
+            "excludeDc": true,
+            "frames": 48000,
+            "hz": 12345.67,
+            "measuredDbfs": -48.029998779296875,
+            "pass": true,
+            "phase": -47,
+            "rate": 96000,
+            "targetDbfs": -48.03,
+            "test": "Sine fit",
+            "thdnDb": -152.1571807861328,
+            "window": "Rectangular"
+        },
+        {
+            "bandHz": [
+                0,
+                24000
+            ],
+            "errorDb": 0,
+            "excludeDc": true,
+            "frames": 96000,
+            "hz": 83.25,
+            "measuredDbfs": -83.5,
+            "pass": true,
+            "phase": 127,
+            "rate": 48000,
+            "targetDbfs": -83.5,
+            "test": "Sine fit",
+            "thdnDb": -151.2245330810547,
+            "window": "Rectangular"
+        },
+        {
+            "dc": 0.0010000012844102377,
+            "frames": 48000,
+            "harmonicHz": 2000,
+            "pass": true,
+            "rate": 48000,
+            "sourceHz": 1000,
+            "targetDb": -80,
+            "test": "THD+N with H2",
+            "thdDb": -79.99983978271484,
+            "thdnDb": -79.99983978271484
+        },
+        {
+            "cutoff": 0.97,
+            "dc": 0.99999997907085,
+            "fft": 65536,
+            "pass": true,
+            "passHz": [
+                20,
+                20000
+            ],
+            "passMaxDb": 0.00017105822618424934,
+            "passMinDb": -0.00012259523301810056,
+            "rateIn": 96000,
+            "rateOut": 48000,
+            "rippleDb": 0.0002936534592023499,
+            "stopAttenuationDb": 92.96682823925723,
+            "stopHz": [
+                26000,
+                48000
+            ],
+            "test": "SWR 64"
+        },
+        {
+            "cutoff": 0.955,
+            "dc": 0.9999999841497813,
+            "fft": 65536,
+            "pass": true,
+            "passHz": [
+                20,
+                20000
+            ],
+            "passMaxDb": 2.067928867174466e-07,
+            "passMinDb": -1.8612492166506547e-08,
+            "rateIn": 96000,
+            "rateOut": 48000,
+            "rippleDb": 2.2540537888395315e-07,
+            "stopAttenuationDb": 148.15185787580137,
+            "stopHz": [
+                26000,
+                48000
+            ],
+            "test": "SoXR 24"
+        },
+        {
+            "cutoff": 0.955,
+            "dc": 0.9999999966904897,
+            "fft": 65536,
+            "pass": true,
+            "passHz": [
+                20,
+                20000
+            ],
+            "passMaxDb": 9.739074951635826e-08,
+            "passMinDb": -4.0196378180759676e-08,
+            "rateIn": 96000,
+            "rateOut": 48000,
+            "rippleDb": 1.3758712769711795e-07,
+            "stopAttenuationDb": 151.0498782179413,
+            "stopHz": [
+                26000,
+                48000
+            ],
+            "test": "SoXR 33"
+        },
+        {
+            "autoAlign": false,
+            "channels": 2,
+            "frames": 55125,
+            "match": false,
+            "pass": true,
+            "peakLinear": 0,
+            "rate": 44100,
+            "rmsLinear": 0,
+            "test": "Identical null"
+        },
+        {
+            "A": 2095,
+            "B": 2001,
+            "correct": 13,
+            "draws": 4096,
+            "oneSided": 0.010635375976562517,
+            "pass": true,
+            "reference": 0.0106353759765625,
+            "seed": 638221,
+            "test": "ABX",
+            "transitions": 2019,
+            "trials": 16
+        },
+        {
+            "crest": 15.217493057250977,
+            "drBlocks": 10,
+            "drExpected": 5.538964310014087,
+            "drMeter": 5.538964109961157,
+            "lra": 13.695250672526855,
+            "lufs": -17.786561397464556,
+            "pass": true,
+            "plr": 11.765961555393023,
+            "psr": 8.05616079220585,
+            "psrWindows": 271,
+            "rmsPercentileRange": 13.979400634765625,
+            "rprExpected": 13.979400086720377,
+            "test": "Dynamics",
+            "truePeak": -6.020599842071533
+        }
+    ],
+    "suite": "bench",
+    "total": 11
+}]</script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const sets=JSON.parse($("data").textContent);
+const data=sets.flatMap(s=>s.results.map((r,i)=>({r,key:s.suite+"-"+i,s:s.suite})));
+let en=location.href.endsWith("#en"),filter="all",term="",selected="",shown=[];
+const t=(zh,english)=>en?english:zh;
+const fmt=(x,n=6,sign=false)=>x==null?"—":(x===0?"0":(x>0&&sign?"+":"")+(Math.abs(x)<1e-5?x.toExponential(4):x.toFixed(n))).replaceAll("-","−");
+const metrics={
+ integrated:["LUFS-I","LU",-.1,.1],
+ maxS:["LUFS-S max","LU",-.1,.1],
+ maxM:["LUFS-M max","LU",-.1,.1],
+ truePeak:["True Peak","dB",-.4,.2],
+ lra:["LRA","LU",-1,1]
+};
+const metric=({r,s})=>s==="bench"?"bench":r.target<=-175?"lfe":r.metric||"integrated";
+const delta=r=>r.delta??r.errorLU;
+function draw(){
+ const keys=Object.keys(metrics);
+ $("groups").replaceChildren();
+ for(const m of keys){
+  const rows=data.filter(d=>metric(d)===m);
+  const values=rows.map(({r})=>delta(r)).sort((a,b)=>a-b);
+  const [name,unit,a,b]=metrics[m];
+  const pos=v=>100*(v-a)/(b-a);
+  const group=document.createElement("button");
+  group.type="button";group.className="group";group.dataset.filter=m;
+  group.setAttribute("aria-pressed",filter===m);
+  const marks=values.map((v,i)=>'<i class="dot" style="left:'+pos(v)+'%;top:'+(50+((i%5)-2)*14)+'%"></i>').join("");
+  group.innerHTML='<span class="name"><b>'+name+'</b><small>× '+rows.length+'</small></span>'+
+  '<span class="dist" aria-hidden="true"><span class="axis">'+String(a).replace("-","−")+'</span>'+
+  '<span class="lane"><i class="zero" style="left:'+pos(0)+'%"></i>'+marks+'</span><span class="axis">+'+b+'</span></span>'+
+  '<span class="extrema">'+fmt(values[0],6,true)+' … '+fmt(values.at(-1),6,true)+' <small>'+unit+'</small></span>';
+  group.setAttribute("aria-label",name+" · "+rows.length+" · "+a+" … "+b+" "+unit+" · "+fmt(values[0])+" … "+fmt(values.at(-1)));
+  group.onclick=()=>pick(filter===m?"all":m);
+  $("groups").append(group);
+ }
+}
+function values(d){
+ const {r,s}=d,m=metric(d);
+ if(s!=="bench"){
+  const [label,unit,a,b]=metrics[m]||["LUFS-I","LU",0,0];
+  let ref=m==="lfe"?"−∞":String(r.target).replace("-","−");
+  let reading=m==="lfe"?"−∞":fmt(r[r.metric||"integrated"]);
+  let tolerance=m==="lfe"?"LFE":(a===-b?"±"+b:"−0.4 … +0.2")+" "+unit;
+  return [r.test,label,ref,reading,m==="lfe"?"—":fmt(delta(r),6,true),tolerance];
+ }
+ if(r.hz)return [r.test+" · "+r.hz+" Hz · "+r.rate/1000+" kHz","dBFS",fmt(r.targetDbfs,2),fmt(r.measuredDbfs,7),fmt(r.errorDb,7,true),"±0.01 dB"];
+ if(r.thdnDb!==undefined)return [r.test,"THD+N","−80 dB",fmt(r.thdnDb)+" dB",fmt(r.thdnDb-r.targetDb,6,true),"< 0.01 dB"];
+ if(r.rateIn)return [r.test+" · "+r.rateIn/1000+" → "+r.rateOut/1000+" kHz",t("阻带衰减","Stopband"),"> 65 dB",fmt(r.stopAttenuationDb,4)+" dB",t("纹波 ","Ripple ")+fmt(r.rippleDb)," < 0.02 dB"];
+ if(r.rmsLinear!==undefined)return [r.test,t("线性残差","Linear null"),"0","RMS "+r.rmsLinear,"Peak "+r.peakLinear,t("精确为 0","Exact 0")];
+ if(r.oneSided!==undefined)return ["ABX · "+r.correct+" / "+r.trials,t("单侧概率","One-sided p"),"697 / 65536",fmt(r.oneSided,11),fmt(r.oneSided-r.reference,9,true),"< 10⁻¹²"];
+ return [t("动态阶梯","Stepped levels"),"DR Meter",fmt(r.drExpected,8),fmt(r.drMeter,8),fmt(r.drMeter-r.drExpected,8,true),"< 10⁻⁵ dB"];
+}
+function explain({r,s}){
+ if(s!=="bench"){
+  let suffix=r.target<=-175?t("纯 LFE 在响度计算中剔除。原始数据用 −180 表示无有限响度。","Pure LFE is excluded from loudness. The stored −180 denotes a non-finite reading."):
+   t("仅按所列主测量项判定。","Only the specified primary metric is evaluated.");
+  return [r.rate/1000+" kHz",r.bits+" bit",r.channels+" ch",r.frames+" "+t("帧","frames"),fmt(r.frames/r.rate,3)+" s",suffix].join("  ·  ");
+ }
+ if(r.hz)return [r.phase+"°",r.frames/r.rate+" s",t("矩形窗，去直流","Rectangular, DC excluded"),"0 … "+r.rate/2000+" kHz","THD+N "+fmt(r.thdnDb,5)+" dB"].join("  ·  ");
+ if(r.thdnDb!==undefined)return t("1 kHz 基波与 2 kHz 二次谐波，直流偏移 0.001。","1 kHz fundamental with a 2 kHz harmonic and a DC offset of 0.001.")+"  THD "+fmt(r.thdDb)+" dB";
+ if(r.rateIn)return t("通带 20 Hz 至 20 kHz，纹波小于 0.02 dB。阻带 26 至 48 kHz，衰减大于 65 dB。直流增益距 1 小于 0.001。","Passband 20 Hz to 20 kHz with ripple below 0.02 dB. Stopband 26 to 48 kHz with attenuation above 65 dB. DC gain within 0.001 of unity.")+"  FFT "+r.fft+"  ·  cutoff "+r.cutoff;
+ if(r.rmsLinear!==undefined)return t("同一双声道输入，55 125 帧，44.1 kHz，关闭自动对齐和响度匹配。","Identical stereo input, 55,125 frames at 44.1 kHz. Both alignment and matching disabled.");
+ if(r.oneSided!==undefined)return "A "+r.A+"  ·  B "+r.B+"  ·  "+t("切换 ","Transitions ")+r.transitions+"  ·  "+t("A 次数、切换次数距 2048 分别小于 128。","Both A count and transitions within 128 of 2,048.");
+ return "RMS Percentile Range "+fmt(r.rmsPercentileRange,7)+" dB  ·  "+t("理论值 ","Reference ")+fmt(r.rprExpected,7)+" dB  ·  PLR "+fmt(r.plr,5)+" dB  ·  PSR min "+fmt(r.psr,5)+" dB  ·  "+r.psrWindows+" "+t("个窗口","windows");
+}
+function pick(k){
+ filter=k;term="";$("lookup").value="";selected="";update();
+}
+function update(){
+ const name=metrics[filter]?.[0]||({all:t("全部","All"),itu:"ITU",ebu:"EBU",bench:t("软件基准","Bench"),lfe:"LFE"})[filter];
+ shown=data.filter(d=>filter==="all"||d.s===filter||metric(d)===filter)
+  .filter(d=>!term||[d.s,...values(d).slice(0,2),d.r.test,metric(d),d.r.rate?d.r.rate/1000+" kHz":""].join(" ").toLocaleLowerCase().includes(term));
+ $("found").textContent=name+"  ·  "+shown.length+" / "+data.length;
+ document.querySelectorAll("[data-filter]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.filter===filter));
+ $("rows").replaceChildren();
+ $("empty").hidden=shown.length>0;
+ $("export").disabled=!shown.length;
+ for(const d of shown){
+  const tr=document.createElement("tr"),id=d.key,expand=selected===id,vc=values(d);
+  const title=document.createElement("button");title.type="button";title.className="case";title.textContent=vc[0];
+  title.setAttribute("aria-expanded",expand);
+  tr.setAttribute("aria-expanded",expand);
+  const cell=tr.insertCell();cell.append(title);
+  for(let i=1;i<6;i++){
+   const td=tr.insertCell();td.className=i===1||i===5?"tag":"num";td.textContent=vc[i];
+  }
+  const pass=tr.insertCell();pass.className=d.r.pass?"tag ok":"tag err";pass.textContent=d.r.pass?t("通过","Pass"):t("未通过","Fail");
+  const raw=document.createElement("tr");raw.hidden=!expand;
+  const detail=raw.insertCell();detail.colSpan=7;
+  const text=document.createElement("p");text.textContent=explain(d);
+  const copy=document.createElement("pre");copy.textContent=JSON.stringify(d.r,null,2);
+  detail.append(text,copy);
+  title.addEventListener("click",()=>{
+   const open=raw.hidden;
+   const previous=$("rows").querySelector("tr[aria-expanded=true]");
+   if(previous){previous.nextElementSibling.hidden=true;previous.setAttribute("aria-expanded","false");previous.querySelector("button").setAttribute("aria-expanded","false")}
+   raw.hidden=!open;title.setAttribute("aria-expanded",open);tr.setAttribute("aria-expanded",open);selected=open?id:"";
+  });
+  $("rows").append(tr,raw);
+ }
+}
+function download(filename,content,mime){
+ const url=URL.createObjectURL(new Blob([content],{type:mime}));
+ const link=document.createElement("a");link.href=url;link.download=filename;link.click();
+ setTimeout(()=>URL.revokeObjectURL(url),3000);
+}
+$("json").onclick=()=>download("Auralis-accuracy.json",JSON.stringify(sets,null,2),"application/json");
+$("export").onclick=()=>{
+ const keys=[...new Set(shown.flatMap(d=>Object.keys(d.r)))];
+ const csv=[["suite","application","date",...keys],...shown.map(d=>{
+  const suite=sets.find(s=>s.suite===d.s);
+  return [d.s,suite.application,suite.date,...keys.map(k=>Array.isArray(d.r[k])?JSON.stringify(d.r[k]):d.r[k]??"")];
+ })].map(a=>a.map(x=>'"'+String(x).replaceAll('"','""')+'"').join(",")).join("\r\n");
+ download("Auralis-"+filter+".csv","\uFEFF"+csv,"text/csv;charset=utf-8");
+};
+$("lookup").oninput=e=>{term=e.target.value.trim().toLocaleLowerCase();update()};
+$("print").onclick=()=>window.print();
+$("language").onclick=()=>{en=!en;render()};
+function content(id,label,markup){
+ const root=$(id);
+ root.querySelector("summary").textContent=label;
+ root.querySelector(".content").innerHTML=markup;
+}
+function render(){
+ document.documentElement.lang=en?"en":"zh-Hans";
+ document.title="Auralis | "+t("测量精度报告","Measurement accuracy report");
+ $("language").textContent=en?"简体中文":"English";
+ $("json").textContent=t("全部 JSON","All JSON");
+ $("print").textContent=t("打印","Print");
+ $("title").textContent=t("测量精度报告","Measurement accuracy");
+ $("context").textContent=sets[0].date+"    ·    Windows x64    ·    "+t("开发构建 ","Development build ")+sets[0].application+"    ·    "+t("数字路径，未经机构认证","Digital path, no formal certification");
+ const passed=data.filter(d=>d.r.pass).length;
+ $("total").innerHTML=passed+" / "+data.length+"<small>"+t("已通过","passed")+"</small>";
+ $("total").classList.toggle("err",passed!==data.length);
+ $("heading").textContent=t("标准信号的测量偏差","Measurement error on reference signals");
+ $("kicker").textContent=t("点位可能重合。选择一行查看该组记录。","Points can overlap. Select a row to inspect its results.");
+ $("head").innerHTML=[t("测量项","Metric"),t("各项容差区间  ·  竖线为零偏差","Individual tolerance intervals  ·  Vertical line at zero error"),t("最小偏差 至 最大偏差","Minimum to maximum error")].map(x=>"<span>"+x+"</span>").join("");
+ draw();
+ $("lfe").innerHTML=t("95 个有限读数另加 ","95 finite readings plus ")+'<button type="button" data-filter="lfe">'+t("2 条纯 LFE 信号","2 pure LFE signals")+"</button>"+t("。两条信号均无有效响度，按预期通过，图中省略。"," with no finite loudness, as expected. Both pass and are excluded from the plot.");
+ $("lfe").querySelector("button").onclick=()=>pick(filter==="lfe"?"all":"lfe");
+ $("records").textContent=t("测量明细","Recorded results");
+ $("export").textContent=t("导出 CSV","Export CSV");
+ $("picks").replaceChildren();
+ for(const [key,label] of [["all",t("全部","All")],["itu","ITU-R BS.2217-2"],["ebu","EBU v05"],["bench",t("软件基准","Bench tests")]]){
+  const b=document.createElement("button");b.type="button";b.dataset.filter=key;b.textContent=label;
+  if(key!=="all")b.textContent+="  "+sets.find(s=>s.suite===key).total;
+  b.onclick=()=>pick(key);$("picks").append(b);
+ }
+ $("lookup").placeholder=t("文件名或测量项","File or metric");
+ $("lookup").setAttribute("aria-label",$("lookup").placeholder);
+ $("empty").textContent=t("未找到匹配记录","No matching records");
+ $("criterion").textContent=t("偏差为实测值减参考值。展开信号名查看测试条件与原始数据。重采样同时列出阻带衰减和通带纹波。","Error is measured minus reference. Expand a name for conditions and original data. Resampling rows give both stopband attenuation and passband ripple.");
+ $("headers").innerHTML="<tr>"+(en?["Test or input","Metric","Reference","Reading","Error / ripple","Limit","Result"]:["信号或测试","测量项","参考值","实测值","偏差 / 纹波","判据","结果"]).map(s=>'<th scope="col">'+s+"</th>").join("")+"</tr>";
+ content("methods",t("测量条件与指标定义","Methods and metric definitions"),en?
+ '<h3>Reference material</h3><p>ITU-R BS.2217-2 numbers 02–30 and 41–48 cover 1 to 24 channels at 48 kHz, 16 bit. EBU Loudness Test Set v05 includes the selected Tech 3341 integrated cases 1–6, short-term 10, momentary 13, True Peak 15–23 and Tech 3342 LRA 1–4. These are selected signals. Maximum momentary measurements in the EBU set use a 400 ms window advanced by 10 ms at the test rate. The ITU checks target integrated loudness only.</p>'+
+ '<h3>Sine amplitude and THD+N</h3><p>A known fundamental is fitted to Float32 input using double-precision least squares for sine, cosine and DC. The rectangular, unweighted measurement spans above DC to Nyquist. THD+N is the residual RMS divided by fitted fundamental RMS in dB. The four ideal sine inputs produced values between −156.6573 and −150.8663 dB. These describe the numerical floor for this setup. Peak amplitude error was at most 1.2207 × 10⁻⁶ dB.</p>'+
+ '<h3>Resampling</h3><p>Two staggered unit impulses probe the phases of a 96 to 48 kHz converter. A DC-normalized 65,536-point double-precision FFT measures peak-to-peak ripple at 20 Hz to 20 kHz and worst rejection from 26 to 48 kHz. The transition band is excluded. The acceptance limits apply to this ratio and configuration.</p>'+
+ '<h3>Dynamics</h3><p>RMS Percentile Range is P95 minus P10 for 100 ms blocks above the silence threshold. DR Meter uses the Auralis 3 s v1 method. Each channel compares the second highest block sample peak to the sine-calibrated RMS of the top 20% of complete three-second blocks, rounded up. Average channel readings in dB. Commercial meter equivalence has not been established. LRA uses EBU Tech 3342. Crest factor compares sample peak to full-range RMS. PLR is True Peak minus integrated loudness. PSR uses True Peak and short-term loudness in the same rolling three seconds, with a 100 ms step.</p>'+
+ '<h3>Null and ABX</h3><p>Identical digital samples produce zero residual peak and RMS. The branch selection check uses 4,096 draws from a fixed seed. The statistic is the one-sided binomial probability of 13 or more correct answers out of 16 under fair guessing. These checks can reveal large branch bias and arithmetic errors. They do not establish independence of every draw.</p>':
+ '<h3>标准信号</h3><p>ITU-R BS.2217-2 选用 02–30、41–48 号，覆盖 1 至 24 声道、48 kHz、16 位 PCM。EBU Loudness Test Set v05 选用 Tech 3341 的综合响度 1–6、短时 10、瞬时 13、真峰值 15–23 和 Tech 3342 的 LRA 1–4。EBU 最大瞬时响度用 400 ms 滑动窗、10 ms 步长。ITU 行只考核综合响度。</p>'+
+ '<h3>正弦幅值与 THD+N</h3><p>已知基频，输入为 Float32，用双精度最小二乘拟合正弦、余弦与直流项。矩形窗，非加权，采用直流以上至奈奎斯特频率的带宽。THD+N 取去直流和基波后的残差 RMS 相对基波 RMS 的分贝值。四组理想输入给出 −156.6573 至 −150.8663 dB 的数值底限，幅值最大绝对误差 1.2207 × 10⁻⁶ dB。</p>'+
+ '<h3>重采样</h3><p>用双声道交错单位脉冲覆盖 96 到 48 kHz 降采样的两个相位，做 65 536 点双精度 FFT 并按直流增益归一化。通带纹波取 20 Hz 至 20 kHz 的最大值减最小值，阻带衰减取 26 至 48 kHz 的最差值，不计过渡带。结果仅适用于对应变换比和参数。</p>'+
+ '<h3>动态指标</h3><p>RMS 百分位跨度取超过静音阈值的 100 ms 块的 P95 减 P10。DR Meter 使用 Auralis 3 s v1 算法，各声道比较完整 3 秒块的次高采样峰值与最响 20% 块的正弦校准 RMS，块数向上取整。对声道的分贝值取平均。与商业计量器的等价性未经确认。LRA 按 EBU Tech 3342。峰均比取采样峰值减全段 RMS。PLR 取真峰值减综合响度。PSR 在同一 3 秒窗内用真峰值减短时响度，每 100 ms 更新。</p>'+
+ '<h3>Null 与 ABX</h3><p>相同数字信号的残差峰值和 RMS 均为 0。分支检查对固定种子抽取 4 096 次。统计按公平猜测下 16 次中至少答对 13 次的单侧二项概率核对。该检查可发现明显偏斜和算术错误，不能证明每次抽取均独立。</p>');
+ content("supplement",t("工程检查与 DSD 转换 · 另计","Engineering and DSD checks · separate from the total"),
+ '<p>'+t("16、24、32 位 PCM 逐样本检查覆盖 91 347 帧。直通样本一致。48 kHz 人工延迟 240 帧，对齐误差为 0 帧。512 点 FFT 与直接双精度 DFT 的最大线性幅值差为 4.52 × 10⁻⁸。","16, 24 and 32-bit PCM pass-through tests covered 91,347 frames with equal direct samples. A 240-frame delay at 48 kHz was recovered with zero sample error. A 512-point FFT differed from a direct double-precision DFT by at most 4.52 × 10⁻⁸ in linear amplitude.")+'</p>'+
+ '<h3>'+t("一位信号转 PCM","One-bit signal to PCM")+'</h3><p>'+t("200 ms 合成双声道反相 1 kHz 正弦，峰值 0.25。去头尾各 40 ms，按正弦校准 RMS 测量。","Synthetic 200 ms stereo 1 kHz tone with opposite polarities, peak 0.25. Sine-calibrated RMS excludes 40 ms at each end.")+'</p>'+
+ '<div class="scroll"><table><thead><tr>'+t("<th>输入</th><th>输出 kHz</th><th>低通 kHz</th><th>增益 dB</th><th>实测 dBFS</th><th>幅值偏差 dB</th>","<th>Input</th><th>PCM kHz</th><th>LPF kHz</th><th>Gain dB</th><th>Reading dBFS</th><th>Error dB</th>")+
+ '</tr></thead><tbody>'+[[64,"88.2",30,0,-12.0416565],[128,"352.8",70,0,-12.0404205],[256,"176.4",30,6,-6.0412736],[512,"176.4 → 48",30,0,-12.0412798]].map(([speed,rate,lp,gain,y])=>"<tr>"+["DSD"+speed,rate,lp,gain,fmt(y,7),fmt(y-(20*Math.log10(.25)+gain),6,true)].map(v=>"<td>"+v+"</td>").join("")+"</tr>").join("")+
+ '</tbody></table></div><p>'+t("DoP 与原生 ASIO DSD 使用软件和模拟缓冲检查，未做专用 DAC 硬件回读。以上表格独立计数。","DoP and native ASIO DSD checks used software and mock buffers. No physical DAC loopback was performed. These measurements are counted separately.")+'</p>');
+ $("notes").innerHTML=t("记录保留测量时的开发版本。此报告汇总 37 项 ITU、60 项 EBU 与 11 项软件基准，未覆盖全部标准素材或硬件。公开参考资料请参阅 ","These archived results retain the development version at measurement time. The report includes 37 ITU, 60 EBU and 11 bench cases. Coverage excludes other test material and physical hardware. Reference sources ")+
+ '<a href="https://www.itu.int/pub/R-REP-BS.2217-2-2016" rel="noreferrer">ITU-R BS.2217-2</a> · <a href="https://tech.ebu.ch/publications/ebu_loudness_test_set" rel="noreferrer">EBU Loudness Test Set</a>.';
+ update();
+}
+render();
+</script>
+</body>
+</html>

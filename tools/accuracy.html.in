@@ -1,0 +1,312 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Auralis | 测量精度报告</title>
+<style>
+:root{--bg:#f3f6f7;--paper:#fff;--text:#132331;--sub:#4a6070;--rule:#d0dce2;--accent:#006873;--pale:#dff4f4;--good:#006143;--bad:#9a3009;--plot:#037880;--line:#a5b7c4;--mark:#003a50;--shade:#f4f8fa}
+@media(prefers-color-scheme:dark){
+ :root{--bg:#101318;--paper:#191e25;--text:#eef6ff;--sub:#b3c4d5;--rule:#374758;--accent:#79e4eb;--pale:#123a42;--good:#7bebb4;--bad:#ffb292;--plot:#6dd6e2;--line:#667788;--mark:#dff8fc;--shade:#151b21}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:15px/1.55 "Segoe UI","Microsoft YaHei UI",sans-serif;font-variant-numeric:tabular-nums}
+button,input,select{font:inherit;color:inherit}
+button,select,input{padding:7px 13px;border:1px solid var(--rule);border-radius:6px;background:var(--paper)}
+button,select,summary{cursor:pointer}
+button:hover,select:hover,summary:hover{color:var(--accent)}
+button:focus-visible,summary:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+button[aria-pressed=true]{box-shadow:inset 3px 0 0 var(--accent);color:var(--accent);background:var(--pale);font-weight:600}
+svg{display:block;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round}
+body>header{border-bottom:1px solid var(--rule);background:var(--paper)}
+.wrap,main{max-width:1180px;margin:auto;padding-inline:clamp(14px,3vw,36px)}
+.wrap,.row,.banner,.brand,.actions,summary{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.wrap,.row,.banner{justify-content:space-between}
+.wrap{padding-block:13px}
+.actions{gap:8px;font-size:14px}
+.brand{font-size:21px;letter-spacing:.3px;font-weight:650;gap:10px}
+.brand svg{color:var(--accent);width:30px}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(27px,3vw,35px);line-height:1.4;letter-spacing:.01em}
+h2,summary{font-size:18px;font-weight:600}
+h3{font-size:15px}
+p{color:var(--sub)}
+.banner{padding:32px 0 24px}
+.banner p{margin-top:6px}
+.big{font-size:32px;font-weight:600;color:var(--good);line-height:1.25;white-space:nowrap}
+.big small{font-size:15px;margin-left:12px;font-weight:500}
+section,details{background:var(--paper);border:1px solid var(--rule);border-radius:10px;margin-bottom:18px}
+.pad,summary{padding:20px clamp(14px,2vw,25px)}
+.pad .row{margin-bottom:14px}
+#kicker,.fine,.axis,.meta,.more{color:var(--sub);font-size:13px}
+#head,.group{display:grid;grid-template-columns:minmax(120px,1fr) minmax(0,3fr) 234px;gap:20px;align-items:center}
+#head{padding:8px 12px;color:var(--sub);font-size:13px}
+#head span:nth-child(2){text-align:center}
+#head span:last-child{text-align:right}
+.group{width:100%;border:0;border-top:1px solid var(--rule);border-radius:0;text-align:left;padding:12px}
+.group:hover{background:var(--shade)}
+.group[aria-pressed=true]{font-weight:400}
+.name{display:flex;gap:9px;align-items:baseline}
+.name b{font-size:15px;font-weight:600}
+.name small{font-size:12px;color:var(--sub)}
+.dist{display:flex;align-items:center;gap:11px}
+.axis{font-size:12px;width:40px;text-align:right}
+.axis:last-child{text-align:left}
+.lane{position:relative;flex:1;height:30px;background:linear-gradient(var(--line),var(--line)) center/100% 1px no-repeat}
+.lane:before,.lane:after,.zero{position:absolute;content:"";display:block;height:12px;top:9px;width:1px;background:var(--line)}
+.lane:before{left:0}.lane:after{right:0}
+.zero{height:30px;top:0;background:var(--mark)}
+.dot{background:var(--plot);width:6px;height:6px;display:block;position:absolute;transform:translate(-50%,-50%);border-radius:50%;opacity:.86}
+.extrema,.num,code,pre{font:14px/1.5 Consolas,"Cascadia Mono",monospace}
+.extrema{text-align:right;white-space:nowrap}
+.extrema small{font:13px "Segoe UI",sans-serif;color:var(--sub);min-width:28px;display:inline-block}
+#lfe{border-top:1px solid var(--rule);padding:13px 12px 0}
+#lfe button{border:0;padding:1px 3px;color:var(--accent);font-size:14px}
+.picks{display:flex;gap:6px;flex-wrap:wrap}
+.picks button{border-color:transparent;font-size:14px;padding:6px 10px}
+.picks button:hover,.group:hover{background:var(--pale)}
+#lookup{max-width:260px;width:100%;font-size:14px}
+#found{color:var(--sub);font-size:14px;flex-grow:1}
+#criterion{margin:0 0 12px}
+.scroll{overflow:auto}
+table{border-collapse:separate;border-spacing:0;width:100%;text-align:left;font-size:14px}
+th,td{border-bottom:1px solid var(--rule);padding:11px 9px;vertical-align:middle}
+th{color:var(--sub);font-weight:500;white-space:nowrap;background:var(--shade)}
+th:not(:first-child),td:not(:first-child){text-align:right}
+tr:last-child td{border-bottom:0}
+tr[aria-expanded=true]{background:var(--pale)}
+.num{white-space:nowrap}
+.tag{white-space:nowrap;font-size:13px}
+.case{padding:0;background:transparent;display:flex;align-items:center;gap:8px;border:0;border-radius:0;text-align:left;overflow-wrap:anywhere;font-size:14px}
+.case:before{content:"+";color:var(--accent);font-size:18px}
+tr[aria-expanded=true] .case:before{content:"−"}
+.ok{color:var(--good)}.err{color:var(--bad)}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;margin:8px 0 0;color:var(--text)}
+details>summary{list-style:none;justify-content:space-between;user-select:none}
+summary::-webkit-details-marker{display:none}
+summary:after{content:"＋";color:var(--accent)}
+details[open]>summary:after{content:"−"}
+.content{padding:0 clamp(14px,2vw,25px) 21px}
+.content p{margin:5px 0 16px}
+.content h3{margin:14px 0 4px}
+.content table{margin:14px 0}
+.content table td{white-space:nowrap}
+.content a{color:var(--accent)}
+footer{margin:24px 0 46px;line-height:1.75}
+#empty{padding:22px 0;text-align:center}
+[hidden]{display:none!important}
+@media(max-width:820px){#head{display:none}.group{grid-template-columns:1fr auto;gap:3px 8px;padding:10px 5px}
+.dist{grid-column:1/-1;grid-row:2}.axis{width:auto}.extrema{font-size:13px}.name{gap:5px}
+.actions{font-size:13px}th,td{padding:9px 7px}.case{min-width:185px}.banner{padding:24px 0 18px}}
+@media(max-width:490px){.group{grid-template-columns:1fr}.extrema{grid-row:2;text-align:left}.dist{grid-row:3}.actions{flex-grow:1}.actions button{flex:1}.big{font-size:25px}.banner p{font-size:14px}.name b{font-size:14px}#lookup{max-width:none}}
+@media print{ :root{--text:#111;--rule:#ccc;--sub:#333;--plot:#116567;--mark:#111;--bg:white;--paper:white;--shade:#fafafa;--good:#006143;--pale:#e9f7f7;--accent:#17495c}
+body{font-size:11pt;print-color-adjust:exact;-webkit-print-color-adjust:exact}.actions,.picks,#lookup,#export,#lfe button,.case:before{display:none}
+main,.wrap,.pad,.content{max-width:none;padding-inline:0}section,details{border:0}.group,td,th{break-inside:avoid}tr{break-inside:avoid}.scroll{overflow:visible}td,th,.case,.num,.tag{font-size:9pt;padding:5px 3px}.case{min-width:0}#head,.group{grid-template-columns:1fr 2fr auto;gap:12px}
+.extrema{font-size:11px}.name b{font-size:12px}.dist{grid-row:auto;grid-column:auto}.banner{padding-top:14px}}
+</style>
+</head>
+<body>
+<header><div class="wrap">
+<div class="brand"><svg viewBox="0 0 28 28" aria-hidden="true"><path d="M2 11v6 M6 7v14 M10 4v20 M14 9v10 M18 2v24 M22 8v12 M26 12v4"/></svg>Auralis</div>
+<div class="actions"><button id="language" type="button"></button><button id="json" type="button"></button><button id="print" type="button"></button></div>
+</div></header>
+<main>
+<div class="banner"><div><h1 id="title"></h1><p id="context"></p></div><div class="big" id="total"></div></div>
+<section class="pad">
+<div class="row"><h2 id="heading"></h2><span id="kicker"></span></div>
+<div id="head"></div>
+<div id="groups"></div>
+<div class="fine" id="lfe"></div>
+</section>
+<section class="pad">
+<div class="row"><h2 id="records"></h2><span id="found" aria-live="polite"></span><button id="export" type="button"></button></div>
+<div class="row"><div class="picks" id="picks"></div><input id="lookup" type="search" maxlength="120"></div>
+<p class="fine" id="criterion"></p>
+<div class="scroll"><table><thead id="headers"></thead><tbody id="rows"></tbody></table></div>
+<p id="empty" hidden></p>
+</section>
+<details id="methods"><summary></summary><div class="content"></div></details>
+<details id="supplement"><summary></summary><div class="content"></div></details>
+<footer id="notes" class="fine"></footer>
+</main>
+<script id="data" type="application/json">[@@ARCHIVES@@]</script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const sets=JSON.parse($("data").textContent);
+const data=sets.flatMap(s=>s.results.map((r,i)=>({r,key:s.suite+"-"+i,s:s.suite})));
+let en=location.href.endsWith("#en"),filter="all",term="",selected="",shown=[];
+const t=(zh,english)=>en?english:zh;
+const fmt=(x,n=6,sign=false)=>x==null?"—":(x===0?"0":(x>0&&sign?"+":"")+(Math.abs(x)<1e-5?x.toExponential(4):x.toFixed(n))).replaceAll("-","−");
+const metrics={
+ integrated:["LUFS-I","LU",-.1,.1],
+ maxS:["LUFS-S max","LU",-.1,.1],
+ maxM:["LUFS-M max","LU",-.1,.1],
+ truePeak:["True Peak","dB",-.4,.2],
+ lra:["LRA","LU",-1,1]
+};
+const metric=({r,s})=>s==="bench"?"bench":r.target<=-175?"lfe":r.metric||"integrated";
+const delta=r=>r.delta??r.errorLU;
+function draw(){
+ const keys=Object.keys(metrics);
+ $("groups").replaceChildren();
+ for(const m of keys){
+  const rows=data.filter(d=>metric(d)===m);
+  const values=rows.map(({r})=>delta(r)).sort((a,b)=>a-b);
+  const [name,unit,a,b]=metrics[m];
+  const pos=v=>100*(v-a)/(b-a);
+  const group=document.createElement("button");
+  group.type="button";group.className="group";group.dataset.filter=m;
+  group.setAttribute("aria-pressed",filter===m);
+  const marks=values.map((v,i)=>'<i class="dot" style="left:'+pos(v)+'%;top:'+(50+((i%5)-2)*14)+'%"></i>').join("");
+  group.innerHTML='<span class="name"><b>'+name+'</b><small>× '+rows.length+'</small></span>'+
+  '<span class="dist" aria-hidden="true"><span class="axis">'+String(a).replace("-","−")+'</span>'+
+  '<span class="lane"><i class="zero" style="left:'+pos(0)+'%"></i>'+marks+'</span><span class="axis">+'+b+'</span></span>'+
+  '<span class="extrema">'+fmt(values[0],6,true)+' … '+fmt(values.at(-1),6,true)+' <small>'+unit+'</small></span>';
+  group.setAttribute("aria-label",name+" · "+rows.length+" · "+a+" … "+b+" "+unit+" · "+fmt(values[0])+" … "+fmt(values.at(-1)));
+  group.onclick=()=>pick(filter===m?"all":m);
+  $("groups").append(group);
+ }
+}
+function values(d){
+ const {r,s}=d,m=metric(d);
+ if(s!=="bench"){
+  const [label,unit,a,b]=metrics[m]||["LUFS-I","LU",0,0];
+  let ref=m==="lfe"?"−∞":String(r.target).replace("-","−");
+  let reading=m==="lfe"?"−∞":fmt(r[r.metric||"integrated"]);
+  let tolerance=m==="lfe"?"LFE":(a===-b?"±"+b:"−0.4 … +0.2")+" "+unit;
+  return [r.test,label,ref,reading,m==="lfe"?"—":fmt(delta(r),6,true),tolerance];
+ }
+ if(r.hz)return [r.test+" · "+r.hz+" Hz · "+r.rate/1000+" kHz","dBFS",fmt(r.targetDbfs,2),fmt(r.measuredDbfs,7),fmt(r.errorDb,7,true),"±0.01 dB"];
+ if(r.thdnDb!==undefined)return [r.test,"THD+N","−80 dB",fmt(r.thdnDb)+" dB",fmt(r.thdnDb-r.targetDb,6,true),"< 0.01 dB"];
+ if(r.rateIn)return [r.test+" · "+r.rateIn/1000+" → "+r.rateOut/1000+" kHz",t("阻带衰减","Stopband"),"> 65 dB",fmt(r.stopAttenuationDb,4)+" dB",t("纹波 ","Ripple ")+fmt(r.rippleDb)," < 0.02 dB"];
+ if(r.rmsLinear!==undefined)return [r.test,t("线性残差","Linear null"),"0","RMS "+r.rmsLinear,"Peak "+r.peakLinear,t("精确为 0","Exact 0")];
+ if(r.oneSided!==undefined)return ["ABX · "+r.correct+" / "+r.trials,t("单侧概率","One-sided p"),"697 / 65536",fmt(r.oneSided,11),fmt(r.oneSided-r.reference,9,true),"< 10⁻¹²"];
+ return [t("动态阶梯","Stepped levels"),"DR Meter",fmt(r.drExpected,8),fmt(r.drMeter,8),fmt(r.drMeter-r.drExpected,8,true),"< 10⁻⁵ dB"];
+}
+function explain({r,s}){
+ if(s!=="bench"){
+  let suffix=r.target<=-175?t("纯 LFE 在响度计算中剔除。原始数据用 −180 表示无有限响度。","Pure LFE is excluded from loudness. The stored −180 denotes a non-finite reading."):
+   t("仅按所列主测量项判定。","Only the specified primary metric is evaluated.");
+  return [r.rate/1000+" kHz",r.bits+" bit",r.channels+" ch",r.frames+" "+t("帧","frames"),fmt(r.frames/r.rate,3)+" s",suffix].join("  ·  ");
+ }
+ if(r.hz)return [r.phase+"°",r.frames/r.rate+" s",t("矩形窗，去直流","Rectangular, DC excluded"),"0 … "+r.rate/2000+" kHz","THD+N "+fmt(r.thdnDb,5)+" dB"].join("  ·  ");
+ if(r.thdnDb!==undefined)return t("1 kHz 基波与 2 kHz 二次谐波，直流偏移 0.001。","1 kHz fundamental with a 2 kHz harmonic and a DC offset of 0.001.")+"  THD "+fmt(r.thdDb)+" dB";
+ if(r.rateIn)return t("通带 20 Hz 至 20 kHz，纹波小于 0.02 dB。阻带 26 至 48 kHz，衰减大于 65 dB。直流增益距 1 小于 0.001。","Passband 20 Hz to 20 kHz with ripple below 0.02 dB. Stopband 26 to 48 kHz with attenuation above 65 dB. DC gain within 0.001 of unity.")+"  FFT "+r.fft+"  ·  cutoff "+r.cutoff;
+ if(r.rmsLinear!==undefined)return t("同一双声道输入，55 125 帧，44.1 kHz，关闭自动对齐和响度匹配。","Identical stereo input, 55,125 frames at 44.1 kHz. Both alignment and matching disabled.");
+ if(r.oneSided!==undefined)return "A "+r.A+"  ·  B "+r.B+"  ·  "+t("切换 ","Transitions ")+r.transitions+"  ·  "+t("A 次数、切换次数距 2048 分别小于 128。","Both A count and transitions within 128 of 2,048.");
+ return "RMS Percentile Range "+fmt(r.rmsPercentileRange,7)+" dB  ·  "+t("理论值 ","Reference ")+fmt(r.rprExpected,7)+" dB  ·  PLR "+fmt(r.plr,5)+" dB  ·  PSR min "+fmt(r.psr,5)+" dB  ·  "+r.psrWindows+" "+t("个窗口","windows");
+}
+function pick(k){
+ filter=k;term="";$("lookup").value="";selected="";update();
+}
+function update(){
+ const name=metrics[filter]?.[0]||({all:t("全部","All"),itu:"ITU",ebu:"EBU",bench:t("软件基准","Bench"),lfe:"LFE"})[filter];
+ shown=data.filter(d=>filter==="all"||d.s===filter||metric(d)===filter)
+  .filter(d=>!term||[d.s,...values(d).slice(0,2),d.r.test,metric(d),d.r.rate?d.r.rate/1000+" kHz":""].join(" ").toLocaleLowerCase().includes(term));
+ $("found").textContent=name+"  ·  "+shown.length+" / "+data.length;
+ document.querySelectorAll("[data-filter]").forEach(b=>b.setAttribute("aria-pressed",b.dataset.filter===filter));
+ $("rows").replaceChildren();
+ $("empty").hidden=shown.length>0;
+ $("export").disabled=!shown.length;
+ for(const d of shown){
+  const tr=document.createElement("tr"),id=d.key,expand=selected===id,vc=values(d);
+  const title=document.createElement("button");title.type="button";title.className="case";title.textContent=vc[0];
+  title.setAttribute("aria-expanded",expand);
+  tr.setAttribute("aria-expanded",expand);
+  const cell=tr.insertCell();cell.append(title);
+  for(let i=1;i<6;i++){
+   const td=tr.insertCell();td.className=i===1||i===5?"tag":"num";td.textContent=vc[i];
+  }
+  const pass=tr.insertCell();pass.className=d.r.pass?"tag ok":"tag err";pass.textContent=d.r.pass?t("通过","Pass"):t("未通过","Fail");
+  const raw=document.createElement("tr");raw.hidden=!expand;
+  const detail=raw.insertCell();detail.colSpan=7;
+  const text=document.createElement("p");text.textContent=explain(d);
+  const copy=document.createElement("pre");copy.textContent=JSON.stringify(d.r,null,2);
+  detail.append(text,copy);
+  title.addEventListener("click",()=>{
+   const open=raw.hidden;
+   const previous=$("rows").querySelector("tr[aria-expanded=true]");
+   if(previous){previous.nextElementSibling.hidden=true;previous.setAttribute("aria-expanded","false");previous.querySelector("button").setAttribute("aria-expanded","false")}
+   raw.hidden=!open;title.setAttribute("aria-expanded",open);tr.setAttribute("aria-expanded",open);selected=open?id:"";
+  });
+  $("rows").append(tr,raw);
+ }
+}
+function download(filename,content,mime){
+ const url=URL.createObjectURL(new Blob([content],{type:mime}));
+ const link=document.createElement("a");link.href=url;link.download=filename;link.click();
+ setTimeout(()=>URL.revokeObjectURL(url),3000);
+}
+$("json").onclick=()=>download("Auralis-accuracy.json",JSON.stringify(sets,null,2),"application/json");
+$("export").onclick=()=>{
+ const keys=[...new Set(shown.flatMap(d=>Object.keys(d.r)))];
+ const csv=[["suite","application","date",...keys],...shown.map(d=>{
+  const suite=sets.find(s=>s.suite===d.s);
+  return [d.s,suite.application,suite.date,...keys.map(k=>Array.isArray(d.r[k])?JSON.stringify(d.r[k]):d.r[k]??"")];
+ })].map(a=>a.map(x=>'"'+String(x).replaceAll('"','""')+'"').join(",")).join("\r\n");
+ download("Auralis-"+filter+".csv","\uFEFF"+csv,"text/csv;charset=utf-8");
+};
+$("lookup").oninput=e=>{term=e.target.value.trim().toLocaleLowerCase();update()};
+$("print").onclick=()=>window.print();
+$("language").onclick=()=>{en=!en;render()};
+function content(id,label,markup){
+ const root=$(id);
+ root.querySelector("summary").textContent=label;
+ root.querySelector(".content").innerHTML=markup;
+}
+function render(){
+ document.documentElement.lang=en?"en":"zh-Hans";
+ document.title="Auralis | "+t("测量精度报告","Measurement accuracy report");
+ $("language").textContent=en?"简体中文":"English";
+ $("json").textContent=t("全部 JSON","All JSON");
+ $("print").textContent=t("打印","Print");
+ $("title").textContent=t("测量精度报告","Measurement accuracy");
+ $("context").textContent=sets[0].date+"    ·    Windows x64    ·    "+t("开发构建 ","Development build ")+sets[0].application+"    ·    "+t("数字路径，未经机构认证","Digital path, no formal certification");
+ const passed=data.filter(d=>d.r.pass).length;
+ $("total").innerHTML=passed+" / "+data.length+"<small>"+t("已通过","passed")+"</small>";
+ $("total").classList.toggle("err",passed!==data.length);
+ $("heading").textContent=t("标准信号的测量偏差","Measurement error on reference signals");
+ $("kicker").textContent=t("点位可能重合。选择一行查看该组记录。","Points can overlap. Select a row to inspect its results.");
+ $("head").innerHTML=[t("测量项","Metric"),t("各项容差区间  ·  竖线为零偏差","Individual tolerance intervals  ·  Vertical line at zero error"),t("最小偏差 至 最大偏差","Minimum to maximum error")].map(x=>"<span>"+x+"</span>").join("");
+ draw();
+ $("lfe").innerHTML=t("95 个有限读数另加 ","95 finite readings plus ")+'<button type="button" data-filter="lfe">'+t("2 条纯 LFE 信号","2 pure LFE signals")+"</button>"+t("。两条信号均无有效响度，按预期通过，图中省略。"," with no finite loudness, as expected. Both pass and are excluded from the plot.");
+ $("lfe").querySelector("button").onclick=()=>pick(filter==="lfe"?"all":"lfe");
+ $("records").textContent=t("测量明细","Recorded results");
+ $("export").textContent=t("导出 CSV","Export CSV");
+ $("picks").replaceChildren();
+ for(const [key,label] of [["all",t("全部","All")],["itu","ITU-R BS.2217-2"],["ebu","EBU v05"],["bench",t("软件基准","Bench tests")]]){
+  const b=document.createElement("button");b.type="button";b.dataset.filter=key;b.textContent=label;
+  if(key!=="all")b.textContent+="  "+sets.find(s=>s.suite===key).total;
+  b.onclick=()=>pick(key);$("picks").append(b);
+ }
+ $("lookup").placeholder=t("文件名或测量项","File or metric");
+ $("lookup").setAttribute("aria-label",$("lookup").placeholder);
+ $("empty").textContent=t("未找到匹配记录","No matching records");
+ $("criterion").textContent=t("偏差为实测值减参考值。展开信号名查看测试条件与原始数据。重采样同时列出阻带衰减和通带纹波。","Error is measured minus reference. Expand a name for conditions and original data. Resampling rows give both stopband attenuation and passband ripple.");
+ $("headers").innerHTML="<tr>"+(en?["Test or input","Metric","Reference","Reading","Error / ripple","Limit","Result"]:["信号或测试","测量项","参考值","实测值","偏差 / 纹波","判据","结果"]).map(s=>'<th scope="col">'+s+"</th>").join("")+"</tr>";
+ content("methods",t("测量条件与指标定义","Methods and metric definitions"),en?
+ '<h3>Reference material</h3><p>ITU-R BS.2217-2 numbers 02–30 and 41–48 cover 1 to 24 channels at 48 kHz, 16 bit. EBU Loudness Test Set v05 includes the selected Tech 3341 integrated cases 1–6, short-term 10, momentary 13, True Peak 15–23 and Tech 3342 LRA 1–4. These are selected signals. Maximum momentary measurements in the EBU set use a 400 ms window advanced by 10 ms at the test rate. The ITU checks target integrated loudness only.</p>'+
+ '<h3>Sine amplitude and THD+N</h3><p>A known fundamental is fitted to Float32 input using double-precision least squares for sine, cosine and DC. The rectangular, unweighted measurement spans above DC to Nyquist. THD+N is the residual RMS divided by fitted fundamental RMS in dB. The four ideal sine inputs produced values between −156.6573 and −150.8663 dB. These describe the numerical floor for this setup. Peak amplitude error was at most 1.2207 × 10⁻⁶ dB.</p>'+
+ '<h3>Resampling</h3><p>Two staggered unit impulses probe the phases of a 96 to 48 kHz converter. A DC-normalized 65,536-point double-precision FFT measures peak-to-peak ripple at 20 Hz to 20 kHz and worst rejection from 26 to 48 kHz. The transition band is excluded. The acceptance limits apply to this ratio and configuration.</p>'+
+ '<h3>Dynamics</h3><p>RMS Percentile Range is P95 minus P10 for 100 ms blocks above the silence threshold. DR Meter uses the Auralis 3 s v1 method. Each channel compares the second highest block sample peak to the sine-calibrated RMS of the top 20% of complete three-second blocks, rounded up. Average channel readings in dB. Commercial meter equivalence has not been established. LRA uses EBU Tech 3342. Crest factor compares sample peak to full-range RMS. PLR is True Peak minus integrated loudness. PSR uses True Peak and short-term loudness in the same rolling three seconds, with a 100 ms step.</p>'+
+ '<h3>Null and ABX</h3><p>Identical digital samples produce zero residual peak and RMS. The branch selection check uses 4,096 draws from a fixed seed. The statistic is the one-sided binomial probability of 13 or more correct answers out of 16 under fair guessing. These checks can reveal large branch bias and arithmetic errors. They do not establish independence of every draw.</p>':
+ '<h3>标准信号</h3><p>ITU-R BS.2217-2 选用 02–30、41–48 号，覆盖 1 至 24 声道、48 kHz、16 位 PCM。EBU Loudness Test Set v05 选用 Tech 3341 的综合响度 1–6、短时 10、瞬时 13、真峰值 15–23 和 Tech 3342 的 LRA 1–4。EBU 最大瞬时响度用 400 ms 滑动窗、10 ms 步长。ITU 行只考核综合响度。</p>'+
+ '<h3>正弦幅值与 THD+N</h3><p>已知基频，输入为 Float32，用双精度最小二乘拟合正弦、余弦与直流项。矩形窗，非加权，采用直流以上至奈奎斯特频率的带宽。THD+N 取去直流和基波后的残差 RMS 相对基波 RMS 的分贝值。四组理想输入给出 −156.6573 至 −150.8663 dB 的数值底限，幅值最大绝对误差 1.2207 × 10⁻⁶ dB。</p>'+
+ '<h3>重采样</h3><p>用双声道交错单位脉冲覆盖 96 到 48 kHz 降采样的两个相位，做 65 536 点双精度 FFT 并按直流增益归一化。通带纹波取 20 Hz 至 20 kHz 的最大值减最小值，阻带衰减取 26 至 48 kHz 的最差值，不计过渡带。结果仅适用于对应变换比和参数。</p>'+
+ '<h3>动态指标</h3><p>RMS 百分位跨度取超过静音阈值的 100 ms 块的 P95 减 P10。DR Meter 使用 Auralis 3 s v1 算法，各声道比较完整 3 秒块的次高采样峰值与最响 20% 块的正弦校准 RMS，块数向上取整。对声道的分贝值取平均。与商业计量器的等价性未经确认。LRA 按 EBU Tech 3342。峰均比取采样峰值减全段 RMS。PLR 取真峰值减综合响度。PSR 在同一 3 秒窗内用真峰值减短时响度，每 100 ms 更新。</p>'+
+ '<h3>Null 与 ABX</h3><p>相同数字信号的残差峰值和 RMS 均为 0。分支检查对固定种子抽取 4 096 次。统计按公平猜测下 16 次中至少答对 13 次的单侧二项概率核对。该检查可发现明显偏斜和算术错误，不能证明每次抽取均独立。</p>');
+ content("supplement",t("工程检查与 DSD 转换 · 另计","Engineering and DSD checks · separate from the total"),
+ '<p>'+t("16、24、32 位 PCM 逐样本检查覆盖 91 347 帧。直通样本一致。48 kHz 人工延迟 240 帧，对齐误差为 0 帧。512 点 FFT 与直接双精度 DFT 的最大线性幅值差为 4.52 × 10⁻⁸。","16, 24 and 32-bit PCM pass-through tests covered 91,347 frames with equal direct samples. A 240-frame delay at 48 kHz was recovered with zero sample error. A 512-point FFT differed from a direct double-precision DFT by at most 4.52 × 10⁻⁸ in linear amplitude.")+'</p>'+
+ '<h3>'+t("一位信号转 PCM","One-bit signal to PCM")+'</h3><p>'+t("200 ms 合成双声道反相 1 kHz 正弦，峰值 0.25。去头尾各 40 ms，按正弦校准 RMS 测量。","Synthetic 200 ms stereo 1 kHz tone with opposite polarities, peak 0.25. Sine-calibrated RMS excludes 40 ms at each end.")+'</p>'+
+ '<div class="scroll"><table><thead><tr>'+t("<th>输入</th><th>输出 kHz</th><th>低通 kHz</th><th>增益 dB</th><th>实测 dBFS</th><th>幅值偏差 dB</th>","<th>Input</th><th>PCM kHz</th><th>LPF kHz</th><th>Gain dB</th><th>Reading dBFS</th><th>Error dB</th>")+
+ '</tr></thead><tbody>'+[[64,"88.2",30,0,-12.0416565],[128,"352.8",70,0,-12.0404205],[256,"176.4",30,6,-6.0412736],[512,"176.4 → 48",30,0,-12.0412798]].map(([speed,rate,lp,gain,y])=>"<tr>"+["DSD"+speed,rate,lp,gain,fmt(y,7),fmt(y-(20*Math.log10(.25)+gain),6,true)].map(v=>"<td>"+v+"</td>").join("")+"</tr>").join("")+
+ '</tbody></table></div><p>'+t("DoP 与原生 ASIO DSD 使用软件和模拟缓冲检查，未做专用 DAC 硬件回读。以上表格独立计数。","DoP and native ASIO DSD checks used software and mock buffers. No physical DAC loopback was performed. These measurements are counted separately.")+'</p>');
+ $("notes").innerHTML=t("记录保留测量时的开发版本。此报告汇总 37 项 ITU、60 项 EBU 与 11 项软件基准，未覆盖全部标准素材或硬件。公开参考资料请参阅 ","These archived results retain the development version at measurement time. The report includes 37 ITU, 60 EBU and 11 bench cases. Coverage excludes other test material and physical hardware. Reference sources ")+
+ '<a href="https://www.itu.int/pub/R-REP-BS.2217-2-2016" rel="noreferrer">ITU-R BS.2217-2</a> · <a href="https://tech.ebu.ch/publications/ebu_loudness_test_set" rel="noreferrer">EBU Loudness Test Set</a>.';
+ update();
+}
+render();
+</script>
+</body>
+</html>
