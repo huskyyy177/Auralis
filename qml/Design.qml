@@ -47,7 +47,13 @@ QtObject {
     readonly property var windows: ["Hann","Hamming","Blackman–Harris","Flat top",t("矩形窗","Rectangular"),"Blackman"]
     readonly property var channels: [t("立体声","Stereo"),t("左声道","Left"),t("右声道","Right"),"Mid","Side"]
     readonly property var palettes: ["Inferno","Magma","Viridis",t("灰度","Grayscale"),t("主题色","Accent")]
-    readonly property var taps: en ? ["Source","Post DSP","Pre-output"] : ["原始信号","DSP 后","输出前"]
+    readonly property var taps: (en ? ["Source","Post DSP","Pre-output"] : ["原始信号","DSP 后","输出前"]).concat(App.nodeKeys.map(key=>nodeName(key)))
+    function nodeName(key) {
+        if(key==="source")return t("原始信号","Source")
+        if(key==="output")return t("处理链输出","DSP output")
+        if(key.startsWith("effect:"))return t("插件 ","Effect ")+(1+Number(key.slice(7)))
+        return moduleName(key)
+    }
     readonly property var modes: en ? ["Sequential","Repeat queue","Repeat one","Shuffle"] : ["顺序播放","列表循环","单曲循环","随机播放"]
     readonly property var moduleKeys: ["gain","dc","eq","peq","filter","fir","ir","gate","compress","expand","stereo","cross","delay","polarity","vst","limit"]
     readonly property var moduleNames: en ? ["Preamp","DC blocker","Graphic EQ","Parametric EQ","IIR filter","Linear-phase FIR","Convolution","Noise gate","Compressor","Expander","Stereo matrix","Crossfeed","Channel delay","Polarity","Plugin chain","Peak limiter"] :
@@ -94,6 +100,12 @@ QtObject {
     function jobName(k) {
         const a=["full","batch","region","audio","measure","compare","scales","markers","meterExport","metadataExport"]
         const n=en?["Analyzing track","Batch analysis","Measuring selection","Rendering audio","Measuring","Comparing audio","Multiscale analysis","Measuring marked ranges","Writing meter data","Exporting metadata"]:["整曲分析","批量分析","选区测量","渲染音频","信号测量","音频对比","多尺度分析","测量标记区域","导出仪表数据","导出元数据"]
+        if(k==="extension")return t("运行分析插件","Running analyzer")
+        if(k==="nodes")return t("DSP 节点分析","Analyzing DSP nodes")
+        if(k==="samples")return t("读取音频采样","Reading PCM samples")
+        /*@full*/if(k==="aiExport")return t("导出 AI 分析","Exporting AI analysis")/*@end*/
+        if(k==="sweep")return t("扫频与采集","Playing & capturing sweep")
+        if(k==="correction")return t("计算均衡校正","Fitting parametric EQ")
         if(k==="organize")return t("整理文件","Organizing files")
         return k==="markers"?t("测量标记区域","Measuring ranges"):n[a.indexOf(k)] || t("处理中","Working")
     }

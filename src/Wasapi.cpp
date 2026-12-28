@@ -314,13 +314,15 @@ bool Endpoint::writeWords(const int32_t *pcm,int frames) {
     packPcm(ptr,pcm,frames*channels(),d->bytes);
     return d->check(d->render->ReleaseBuffer(frames,0));
 }
-int Endpoint::capture(Samples &block) {
+int Endpoint::capture(Samples &block,bool *discontinuous) {
+    if(discontinuous)*discontinuous=false;
     if(d->asio)return d->asio->capture(block);
     UINT32 n=0;
     if(!d->check(d->capture->GetNextPacketSize(&n))) return -1;
     if(!n) return 0;
     BYTE *src=nullptr; DWORD flags=0;
     if(!d->check(d->capture->GetBuffer(&src,&n,&flags,nullptr,nullptr))) return -1;
+    if(discontinuous)*discontinuous=(flags&AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY)!=0;
     block.resize(size_t(n)*2);
     if((flags&AUDCLNT_BUFFERFLAGS_SILENT) || !src) std::fill(block.begin(),block.end(),0.f);
     else for(UINT32 i=0;i<n;i++) {

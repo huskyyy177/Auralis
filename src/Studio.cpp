@@ -18,17 +18,21 @@ extern "C" {
 namespace audio {
 namespace {
 Map defaults() {
-    return {{"language","zh"},{"aiBackend",0},{"theme",0},{"highContrast",false},{"accent","#62c9d4"},{"space",2},{"volume",-12.},{"mute",false},
+    return {{"language","zh"},
+#ifndef AURALIS_LITE
+        {"aiBackend",0},{"aiVram",0},{"aiOverlap",25},{"aiChunk",0},{"aiPrecision",0},
+#endif
+        {"theme",0},{"highContrast",false},{"accent","#62c9d4"},{"space",2},{"volume",-12.},{"mute",false},
         {"mode",0},{"restore",true},{"watch",true},{"autoplay",false},{"hotkeys",false},{"mediaKeys",true},
         {"device",""},{"exclusive",false},{"exactPcm",false},{"outRate",0},{"outBits",0},{"buffer",50},{"streamBuffer",120},{"multichannel",true},
         {"dsdPcmRate",176400},{"dsdGain",0.},{"dsdLowpass",40000},
         {"asioOut",0},{"asioIn",0},{"asioFrames",0},
         {"resampler",1},{"cutoff",.955},{"dither",true},{"speed",1.},{"pitch",0.},{"normalization",0},
-        {"target",-16.},{"avoidClip",true},{"fft",8192},{"window",0},{"fps",30},{"channel",0},{"tap",0},
+        {"target",-16.},{"avoidClip",true},{"fft",8192},{"window",0},{"fps",30},{"channel",0},{"tap",0},{"tapNode",""},
         {"log",true},{"hold",true},{"decay",1.5},{"smooth",80.},{"average",1},{"floor",-108.},{"top",0.},
         {"minHz",20.},{"maxHz",20000.},{"octaves",3},{"palette",0},{"overlay",0},{"scopeMs",22.},{"trigger",false},
         {"refLine",-18.},{"showRef",false},{"crosshair",true},{"historySec",8.},{"autoScale",true},
-        {"analysisFft",4096},{"analysisWindow",0},{"overlap",4},{"silentDb",-60.},{"autoAnalyze",true},
+        {"analysisFft",4096},{"analysisWindow",0},{"overlap",4},{"silentDb",-60.},{"autoAnalyze",true},{"ambix",false},
         {"cache",true},{"batchWorkers",0},{"batchPriority",0},{"analysisChannel",0},{"low",0.},{"high",0.},{"audioBits",24},{"audioRate",0},{"audioCodec","wav"},{"audioKbps",192},
         {"deviceFollow",true},{"showTips",true},{"languageVersion",1},{"meterZoom",1.},{"textScale",1.}};
 }
@@ -50,7 +54,11 @@ Map preferences(const Map &stored,const Map &current,bool project) {
             case QMetaType::QString:if(x.typeId()==QMetaType::QString)it.value()=x.toString();break;
         }
     }
-    if(project)for(auto key:{"language","aiBackend","theme","highContrast","accent","textScale","device","exclusive","exactPcm","outRate","outBits","buffer",
+    if(project)for(auto key:{"language",
+#ifndef AURALIS_LITE
+        "aiBackend","aiVram","aiOverlap","aiChunk","aiPrecision",
+#endif
+        "theme","highContrast","accent","textScale","device","exclusive","exactPcm","outRate","outBits","buffer",
         "multichannel","deviceFollow","asioIn","asioOut","asioFrames","streamBuffer","mediaKeys","hotkeys","volume","mute","watch",
         "restore","autoAnalyze","autoplay","cache","batchWorkers","batchPriority","showTips"})p[key]=current.value(key);
     if(str(p,"language")!="en")p["language"]="zh";
@@ -63,7 +71,10 @@ Map preferences(const Map &stored,const Map &current,bool project) {
     auto choice=[&](const char *name,std::initializer_list<int> options){
         if(std::find(options.begin(),options.end(),integer(p,name))==options.end())p[name]=defaults().value(name);
     };
-    clamp("aiBackend",0,2);clamp("theme",0,2);clamp("space",0,7);clamp("mode",0,3);clamp("volume",-80,0);
+#ifndef AURALIS_LITE
+    clamp("aiBackend",0,3);clamp("aiVram",0,65536);clamp("aiOverlap",5,75);choice("aiChunk",{0,2,4,8});clamp("aiPrecision",0,2);
+#endif
+    clamp("theme",0,2);clamp("space",0,7);clamp("mode",0,3);clamp("volume",-80,0);
     clamp("asioIn",0,255);clamp("asioOut",0,255);clamp("textScale",.92,1.16);
     clamp("streamBuffer",20,800);clamp("buffer",10,300);clamp("resampler",0,2);clamp("cutoff",.8,.995);
     clamp("speed",.5,2);clamp("pitch",-12,12);clamp("normalization",0,3);clamp("target",-30,-8);
@@ -74,7 +85,8 @@ Map preferences(const Map &stored,const Map &current,bool project) {
     p["fft"]=fftSize(integer(p,"fft"));p["analysisFft"]=fftSize(integer(p,"analysisFft"));
     for(auto name:{"window","analysisWindow"})clamp(name,0,5);
     for(auto name:{"channel","analysisChannel","palette","batchWorkers"})clamp(name,0,4);
-    for(auto name:{"tap","overlay","average"})clamp(name,0,2);
+    for(auto name:{"overlay","average"})clamp(name,0,2);
+    clamp("tap",0,26);
     clamp("batchPriority",0,1);clamp("silentDb",-100,-20);clamp("fps",10,90);clamp("decay",0,60);
     clamp("smooth",0,600);clamp("refLine",-150,6);clamp("historySec",2,20);clamp("scopeMs",1,100);
     clamp("top",-36,24);clamp("floor",-180,-60);clamp("meterZoom",.5,16);
@@ -121,6 +133,10 @@ Studio::Studio(QString dir,QObject *p):QObject(p),directory(std::move(dir)),m_li
     for(int i=1;i<m_testSignals.size();++i) {auto v=m_testSignals[i].toMap();v["id"]=QString("test%1").arg(i);m_testSignals[i]=v;}
     auto stored=m_library.session();
     restore(stored,false);
+    readAnalyzers();
+    connect(this,&Studio::dspChanged,this,[this]{
+        if(!m_nodes.isEmpty())emit nodesChanged();
+    });
     connect(&m_library,&Catalog::imported,this,[this](const QStringList &ids,int action) {
         receiveTracks(ids,action);
         if(action==4 && !ids.isEmpty()) {
@@ -200,6 +216,11 @@ Studio::Studio(QString dir,QObject *p):QObject(p),directory(std::move(dir)),m_li
     });
     connect(&engine,&Engine::state,this,[this](int serial,const Map &info){
         if(serial!=sessionId || !m_status) return;
+        const auto previous=m_device.value("effectStatus").toMap(),current=info.value("effectStatus").toMap();
+        for(auto it=current.cbegin();it!=current.cend();++it) {
+            auto now=it.value().toMap(),old=previous.value(it.key()).toMap();
+            if(flag(now,"recovering") && !flag(old,"recovering"))emit issueRecorded("Effect host","Restart after failure",integer(now,"recoveries")+1);
+        }
         m_device=info;emit deviceChanged();
         if(m_status==1) {
             m_position=std::max(0.,number(info,"position"));
@@ -417,20 +438,21 @@ Map Studio::cleanLayouts(const Map &input) {
             page["floating"]=raw.value("floating").toList().mid(0,8);
         }
         if(i==3){limit("kind",19);page["split"]=bounded(raw,"split",.38,.22,.72);}
-        if(i==4)limit("tab",5);
+        if(i==4)limit("tab",7);
         if(i>=5) {
             if(raw.contains("screen"))page["screen"]=str(raw,"screen").left(256);
             for(auto k:{"width","height","x","y"})if(raw.contains(k))
                 page[k]=std::clamp(integer(raw,k),-65536,65536);
         }
-        if(i==5)limit("mode",3,1);
+        if(i==5)limit("mode",13,1);
         if(i==6 && dspOrder().contains(str(raw,"module")))page["module"]=str(raw,"module");
-        if(i==7){limit("method",3);page["calibration"]=bounded(raw,"calibration",94,-200,200);}
+        if(i==7){limit("method",6);page["calibration"]=bounded(raw,"calibration",94,-200,200);}
         result[key]=page;
     }
     return result;
 }
 void Studio::restore(const Map &state,bool project) {
+    priorEq.clear();
     if(project) {m_dsdMode=0;stop();leaveCompare();cancelJob();diff.reset();lastCompare.clear();m_library.cancelScan();}
     priorityRows.clear();
     m_prefs=preferences(state.value("settings").toMap(),m_prefs,project);
@@ -556,6 +578,7 @@ void Studio::restore(const Map &state,bool project) {
     correct=0;trials=int(trialLog.size());
     for(const auto &v:trialLog) if(flag(v.toMap(),"correct")) ++correct;
     m_measurement=state.value("measure").toMap();
+    measuredImpulse.reset();m_measurement.remove("impulseReady");
     if(project) {
         m_library.commitChanges();refreshLevel();updateDevices();rebuildDsp();refreshCurrent();
         emit prefsChanged();emit generatorChanged();emit dspChanged();emit presetsChanged();emit layoutChanged();
@@ -579,7 +602,7 @@ QStringList Studio::playlists() const {
 }
 Map Studio::analysisOptions() const {
     Map args;
-    for(const auto &k:{"analysisFft","analysisWindow","overlap","silentDb","low","high","dsdPcmRate","dsdLowpass","dsdGain"}) args[k]=m_prefs.value(k);
+    for(const auto &k:{"analysisFft","analysisWindow","overlap","silentDb","low","high","dsdPcmRate","dsdLowpass","dsdGain","ambix"}) args[k]=m_prefs.value(k);
     args["channel"]=integer(m_prefs,"analysisChannel");
     return args;
 }
@@ -619,10 +642,20 @@ void Studio::armDsd(int mode,const QString &device) {
 void Studio::setting(const QString &key,const QVariant &value) {
     if(key=="space" && value.toInt()>=5 && value.toInt()<=7) {emit requestPage(value.toInt());return;}
     if(!m_prefs.contains(key) || value==m_prefs.value(key)) return;
+    if(taskType=="sweep" && keyIn(key,"volume mute device exclusive"))cancelJob();
     if(key=="low" || key=="high") {
         selectBand(key=="low"?value.toDouble():number(m_prefs,"low"),key=="high"?value.toDouble():number(m_prefs,"high"));return;
     }
     if(m_dsdMode && keyIn(key,"device exclusive asioOut"))armDsd(0,{});
+    if(key=="tap") {
+        int index=value.toInt();
+        const auto stages=nodeKeys();
+        if(index<0 || index>=stages.size()+3)return;
+        auto name=stages.value(index-3);
+        m_prefs["tapNode"]=name;
+        engine.meterNode=nodeCode(name);
+        live.reset();emit metersChanged();
+    }
     m_prefs[key]=value;
     if(key=="volume" && m_dsdMode && value.toDouble()<=-80.)m_prefs["mute"]=true;
     if(keyIn(key,"dsdPcmRate dsdGain dsdLowpass")) {
@@ -649,7 +682,7 @@ void Studio::setting(const QString &key,const QVariant &value) {
         else if(m_status==2) { sessionId=engine.stop();setStatus(0); }
         updateDevices();
     }
-    if(keyIn(key,"analysisFft analysisWindow overlap silentDb analysisChannel")) {
+    if(keyIn(key,"analysisFft analysisWindow overlap silentDb analysisChannel ambix")) {
         refine(0.,0.);
         if(taskType=="full" || taskType=="region" || taskType=="scales") cancelJob();
         full.reset();selected.reset(); emit reportChanged();emit regionChanged();queueAnalysis();
@@ -659,9 +692,9 @@ void Studio::setting(const QString &key,const QVariant &value) {
 void Studio::resetSettings(const QString &area) {
     auto def=defaults();
     if(area=="analysis") {
-        for(const auto &k:{"tap","fft","fps","channel","window","log","hold","smooth","decay","average","minHz","maxHz","floor","top",
+        for(const auto &k:{"tap","tapNode","fft","fps","channel","window","log","hold","smooth","decay","average","minHz","maxHz","floor","top",
                            "octaves","palette","overlay","scopeMs","trigger","refLine","showRef","autoScale","historySec","crosshair"}) m_prefs[k]=def[k];
-        resetMeters();
+        engine.meterNode=-1;resetMeters();
     } else if(area=="audio") {
         armDsd(0,{});
         const bool changedDsd=integer(m_prefs,"dsdPcmRate")!=integer(def,"dsdPcmRate") ||
@@ -690,12 +723,21 @@ void Studio::changeDsp(const QString &key,const QVariant &value) {
     else dspTimer.start(45);
     scheduleSave();
 }
-void Studio::resetDsp() {++m_pluginRequest;m_pluginBusy=false;m_dsp=defaultDsp();rebuildDsp();emit dspChanged();scheduleSave();}
+void Studio::resetDsp() {++m_pluginRequest;m_pluginBusy=false;priorEq.clear();m_dsp=defaultDsp();rebuildDsp();emit dspChanged();scheduleSave();}
 int Studio::dspRate() const {
     if(integer(m_device,"dsdMode"))return dsdPcmRate(m_prefs);
     return std::clamp(integer(m_device,"rate",safeRate(m_current)),8000,768000);
 }
 void Studio::rebuildDsp() {
+    const auto name=str(m_prefs,"tapNode");
+    const int stage=int(nodeKeys().indexOf(name));
+    const int tap=integer(m_prefs,"tap");
+    if(tap>=3 && (stage<0 || tap!=stage+3)) {
+        m_prefs["tap"]=stage<0?1:stage+3;
+        if(stage<0)m_prefs["tapNode"]="";
+        live.reset();resetMeters();emit metersChanged();emit prefsChanged();
+    }
+    engine.meterNode=tap>=3 && stage>=0?nodeCode(name):-1;
     engine.setDsp(m_dsp);
     auto cfg=m_dsp;cfg["bypass"]=false;cfg["ir"]=false;cfg["vst"]=false;
     int hz=dspRate();
@@ -710,7 +752,7 @@ void Studio::preset(const QString &action,const QString &name) {
     if(name.trimmed().isEmpty()) return;
     if(action=="save") dspPresets[name]=m_dsp;
     else if(action=="remove") dspPresets.remove(name);
-    else if(dspPresets.contains(name)) {++m_pluginRequest;m_pluginBusy=false;m_dsp=normalizeDsp(dspPresets[name].toMap());rebuildDsp();}
+    else if(dspPresets.contains(name)) {++m_pluginRequest;m_pluginBusy=false;priorEq.clear();m_dsp=normalizeDsp(dspPresets[name].toMap());rebuildDsp();}
     emit presetsChanged();scheduleSave();
 }
 void Studio::setLayout(int space,const Map &layout) {

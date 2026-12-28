@@ -6,7 +6,7 @@ import Auralis
 Sheet {
     id:panel
     objectName:"accuracy"
-    heading:Ui.t("精度验证","Measurement accuracy")+"    ·    Auralis"
+    heading:Ui.t("精度验证","Measurement accuracy")+"    ·    "+Qt.application.name
     glyph:"badge-check"
     width:Math.min(1040,Overlay.overlay.width-40)
     height:Math.min(740,Overlay.overlay.height-36)

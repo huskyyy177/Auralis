@@ -1,6 +1,7 @@
 #include "Engine.h"
 #include "Dsd.h"
 #include "Audition.h"
+#include "Alignment.h"
 #include <windows.h>
 #include <avrt.h>
 #include <mmsystem.h>
@@ -19,6 +20,7 @@ class Feed {
     const bool streaming,loop;
     const uint64_t capacity;
     const int wordDepth;
+    std::unique_ptr<WarpedStereo> warp;
     Samples pcmRing;
     std::vector<int32_t> wordRing;
     std::atomic_bool words=false;
@@ -81,7 +83,7 @@ class Feed {
                 const auto requested=int(std::min<qint64>(chunk,remain));
                 if(remain>0) {
                     if constexpr(integerSamples) n=src.readWords(pcm.data(),requested);
-                    else n=src.read(pcm.data(),requested);
+                    else n=warp?warp->read(src,pcm.data(),requested):src.read(pcm.data(),requested);
                 }
                 if(streaming) {
                     bytes=src.bytesRead();
@@ -117,7 +119,7 @@ class Feed {
     }
     void run() {
         Reader src;
-        if(src.open(track,rate,std::max(0.,start),[this]{return cancel.load();},ch,wordDepth)) {
+        if(src.open(track,rate,warp?warp->startTime():std::max(0.,start),[this]{return cancel.load();},ch,wordDepth)) {
             if(streaming) {meta=src.info();hasMeta.store(true,std::memory_order_release);}
             if(src.hasWords()) pump<int32_t>(src);
             else pump<float>(src);
@@ -125,10 +127,11 @@ class Feed {
         problem=src.error();
     }
 public:
-    Feed(const Map &source,int hz,int channels,double pos,double end,double tempo,double key,bool repeat,int requestedDepth):
+    Feed(const Map &source,int hz,int channels,double pos,double end,double tempo,double key,bool repeat,int requestedDepth,
+         std::unique_ptr<WarpedStereo> mapping):
         track(source),rate(hz),ch(channels),start(pos),finish(end),speed(tempo),pitch(key),
         streaming(isLive(source)),loop(repeat),capacity(std::bit_ceil(uint64_t(std::clamp(hz,16384,262144)))),
-        wordDepth(requestedDepth),thread([this]{
+        wordDepth(requestedDepth),warp(std::move(mapping)),thread([this]{
             try {run();} catch(const std::exception &e) {problem=QString::fromUtf8(e.what());}
             complete.store(true,std::memory_order_release);
         }) {}
@@ -170,7 +173,7 @@ public:
 // keep the previous processor operating until its replacement is ready.
 class Processor {
     const int hz,channels,fade;
-    int remaining=0;
+    int remaining=0,priming=0;
     Samples transition;
     std::unique_ptr<Dsp> current,previous,prepared,retired;
     std::mutex lock;
@@ -235,8 +238,9 @@ public:
     double reduction() const {return current->reduction();}
     bool transparent() const {return isCurrent && remaining==0 && current->empty();}
     int latency() const {return current->latency();}
+    Map effectsStatus() const {return current->effectsStatus();}
     QByteArray snapshot(const QString &key){return current->snapshot(key);}
-    QString process(float *p,int count,double seconds=-1.,double speed=1.) {
+    QString process(float *p,int count,double seconds=-1.,double speed=1.,DspTap *tap=nullptr) {
         QString failure;
         if(previous && remaining==0) {
             std::unique_lock guard(lock,std::try_to_lock);
@@ -252,20 +256,21 @@ public:
                 if(!issue.isEmpty())failure=std::move(issue);
                 else if(prepared) {
                     previous=std::move(current);current=std::move(prepared);
-                    remaining=fade;isCurrent=true;reported=false;
+                    priming=current->latency();remaining=fade;isCurrent=true;reported=false;
                 }
             }
         }
-        int length=std::min(count,remaining);
+        int length=std::min(count,remaining+priming);
         if(length>0) {
             if(int(transition.size())<channels*length) transition.resize(channels*length);
             std::copy_n(p,channels*length,transition.data());
             previous->process(transition.data(),length,seconds,speed);
         }
-        current->process(p,count,seconds,speed);
+        current->process(p,count,seconds,speed,tap);
         if(!reported && !current->error().isEmpty()) {failure=current->error();reported=true;}
         for(int i=0;i<length;++i) {
-            float weight=float(--remaining)/fade;
+            float weight=1.f;
+            if(priming)--priming;else weight=float(--remaining)/fade;
             for(int c=0;c<channels;++c) {
                 int j=i*channels+c;
                 p[j]+=(transition[j]-p[j])*weight;
@@ -363,26 +368,33 @@ QString Engine::render(Playback &req,int serial,int dspRev,int nextRev) {
     double pitch=isLive(req.track)?0.:bounded(cfg,"pitch",0.,-12.,12.);
     int cap=device.capacity(),limit=std::min(cap,4096);
     const int startupMs=std::clamp(integer(cfg,"streamBuffer",120),20,800);
-    const bool shortLoop=req.loop() && (req.loopB-req.loopA)*hz*ch/speed<=2400000. &&
-        (!req.compare() || (req.loopA+req.offsetB>=0 && req.loopB+req.offsetB<=number(req.b,"duration")));
+    const bool shortLoop=req.loop() && (req.loopB-req.loopA)*hz*ch/speed<=2400000.;
     const int wordDepth=preferWords && !device.floating() && speed==1. && pitch==0. ? device.bits():0;
-    auto makeFeed=[&](const Map &t,double begin,double end,bool repeat=false) {
+    auto makeFeed=[&](const Map &t,double begin,double end,bool repeat=false,bool second=false) {
         auto source=t;
         setDsdOptions(source,cfg);
         source["resampler"]=integer(cfg,"resampler",1);
         source["cutoff"]=number(cfg,"cutoff",.955);
-        return std::make_unique<Feed>(source,hz,ch,begin,end,speed,pitch,repeat,wordDepth);
+        std::unique_ptr<WarpedStereo> warp;
+        if(req.compare()) {
+            if(end<=0)end=bounded(req.alignment,"end",0.,0.,number(req.track,"duration"));
+            if(second) {
+                if(!req.alignment.contains("offset"))req.alignment["offset"]=req.offsetB;
+                warp=std::make_unique<WarpedStereo>(TimeMap(req.alignment),hz,begin);
+            }
+        }
+        return std::make_unique<Feed>(source,hz,ch,begin,end,speed,pitch,repeat,wordDepth,std::move(warp));
     };
     const bool fromStart=shortLoop && std::abs(req.position-req.loopA)<.5/hz;
     auto a=makeFeed(req.track,req.position,req.loop()?req.loopB:0.,fromStart);
     std::unique_ptr<Feed> b,upcoming,nextB;
-    if(req.compare()) b=makeFeed(req.b,req.position+req.offsetB,req.loop()?req.loopB+req.offsetB:0.,fromStart);
+    if(req.compare()) b=makeFeed(req.b,req.position,req.loop()?req.loopB:0.,fromStart,true);
     auto prepareNext=[&](){
         upcoming.reset(); nextB.reset();
         if(req.loop()) {
             if(a->repeats())return;
             upcoming=makeFeed(req.track,req.loopA,req.loopB,shortLoop);
-            if(req.compare()) nextB=makeFeed(req.b,req.loopA+req.offsetB,req.loopB+req.offsetB,shortLoop);
+            if(req.compare()) nextB=makeFeed(req.b,req.loopA,req.loopB,shortLoop,true);
         } else if(!req.next.isEmpty() && !req.compare() && !isLive(req.next) && !isLive(req.track) &&
                   !(req.dsdMode && integer(req.next,"dsdRate")) &&
                   !(exclusive && !integer(cfg,"outRate") && safeRate(req.next)!=hz) &&
@@ -393,7 +405,7 @@ QString Engine::render(Playback &req,int serial,int dspRev,int nextRev) {
     prepareNext();
     Processor dsp(req.dsp,hz,ch,limit);
     if(!dsp.initialError().isEmpty() && !dsp.initialError().startsWith("Effect|")) return dsp.initialError();
-    Samples raw(limit*ch),alt(limit*ch),wet(limit*ch),post(limit*ch);
+    Samples raw(limit*ch),alt(limit*ch),wet(limit*ch),post(limit*ch),tapped(limit*ch);
     std::vector<int32_t> words(wordDepth?limit*ch:0);
     Audition audition(hz,mode.load());
     bool direct=false;
@@ -446,6 +458,7 @@ QString Engine::render(Playback &req,int serial,int dspRev,int nextRev) {
                 lastBytes=a->bytesRead(); kbpsClock.restart();
             }
             details["pluginLatency"]=dsp.latency();
+            details["effectStatus"]=dsp.effectsStatus();
             double heard=position-(padding+(tail>=0?tail:dsp.latency()))*speed/hz;
             if(req.loop() && a->repeats() && heard<req.loopA)
                 heard+=std::ceil((req.loopA-heard)/(req.loopB-req.loopA))*(req.loopB-req.loopA);
@@ -505,7 +518,8 @@ QString Engine::render(Playback &req,int serial,int dspRev,int nextRev) {
         const bool clearBefore=dsp.transparent();
         std::copy_n(raw.data(),n*ch,wet.data());
         if(!b && req.gain!=1.) for(int i=0;i<n*ch;++i) wet[i]*=float(req.gain);
-        if(auto problem=dsp.process(wet.data(),n,tail<0?position:-1.,speed);!problem.isEmpty())emit dspFailed(serial,problem);
+        MeterTap tap(meterNode.load(std::memory_order_relaxed),tapped.data());
+        if(auto problem=dsp.process(wet.data(),n,tail<0?position:-1.,speed,tap.wanted>=0?&tap:nullptr);!problem.isEmpty())emit dspFailed(serial,problem);
         const float target=volume.load();
         direct=integerInput && clearBefore && dsp.transparent() && req.gain==1. && target==1.f && level==1.f;
         const float ramp=1.f/std::max(1,hz/200);
@@ -518,7 +532,7 @@ QString Engine::render(Playback &req,int serial,int dspRev,int nextRev) {
         if(direct) {
             if(!device.writeWords(words.data(),n)) return device.error();
         } else if(!device.write(post.data(),n,ch,flag(cfg,"dither",true))) return device.error();
-        bus.push(raw.data(),wet.data(),post.data(),ch,n,hz,epoch);
+        bus.push(raw.data(),tap.found>=0?tapped.data():wet.data(),post.data(),ch,n,hz,epoch,tap.found);
         if(tail>=0)tail-=n;else position+=double(n)*speed/hz;
         hasSound=true;waiting=false;
         if(a->repeats() && position>=req.loopB)position=req.loopA+std::fmod(position-req.loopA,req.loopB-req.loopA);
@@ -538,7 +552,7 @@ QString Engine::capture(Playback &req,int serial,int dspRev) {
         integer(req.settings,"asioIn"),integer(req.settings,"asioFrames"))) return in.error();
     Processor dsp(req.dsp,in.rate(),2,in.capacity());
     if(!dsp.initialError().isEmpty() && !dsp.initialError().startsWith("Effect|")) return dsp.initialError();
-    Samples samples,wet;
+    Samples samples,wet,tapped;
     if(!in.start()) return in.error();
     auto details=deviceInfo(in); details["capture"]=true;
     details.insert(in.status());
@@ -554,12 +568,18 @@ QString Engine::capture(Playback &req,int serial,int dspRev) {
             {std::lock_guard guard(control);req.dsp=pending.dsp;dspRev=dspChange;}
             dsp.request(req.dsp);
         }
-        wet=samples; if(auto problem=dsp.process(wet.data(),n);!problem.isEmpty())emit dspFailed(serial,problem);
-        bus.push(samples.data(),wet.data(),wet.data(),2,n,in.rate(),serial);
+        wet=samples;
+        const int node=meterNode.load(std::memory_order_relaxed);
+        if(node>=0)tapped.resize(2*n);
+        MeterTap tap(node,tapped.data());
+        if(auto problem=dsp.process(wet.data(),n,-1.,1.,node>=0?&tap:nullptr);!problem.isEmpty())emit dspFailed(serial,problem);
+        bus.push(samples.data(),tap.found>=0?tapped.data():wet.data(),wet.data(),2,n,in.rate(),serial,tap.found);
         total+=n;
         if(publish.elapsed()>75) {
             publish.restart();
             details.insert(in.status());
+            details["pluginLatency"]=dsp.latency();
+            details["effectStatus"]=dsp.effectsStatus();
             details["position"]=double(total)/in.rate();details["reduction"]=dsp.reduction();
             emit state(serial,details);
         }

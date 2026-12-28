@@ -1,0 +1,12 @@
+cmake_minimum_required(VERSION 3.20)
+project(AuralisPeaq VERSION 0.6.1 LANGUAGES C)
+add_library(PeaqObjects OBJECT port.c earmodel.c fftearmodel.c fbearmodel.c
+            leveladapter.c modpatt.c movaccum.c movs.c nn.c)
+target_compile_features(PeaqObjects PUBLIC c_std_11)
+target_include_directories(PeaqObjects PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_compile_definitions(PeaqObjects PUBLIC _USE_MATH_DEFINES _CRT_SECURE_NO_WARNINGS)
+add_library(AuralisPeaq SHARED stream.c auralis_peaq.h)
+target_compile_definitions(AuralisPeaq PRIVATE AURALIS_PEAQ_BUILD)
+target_link_libraries(AuralisPeaq PRIVATE PeaqObjects)
+add_executable(PeaqReference EXCLUDE_FROM_ALL reference.c)
+target_link_libraries(PeaqReference PRIVATE PeaqObjects)

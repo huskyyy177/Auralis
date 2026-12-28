@@ -9,14 +9,15 @@ Sheet {
     objectName:"aiSheet"
     heading:Ui.t("本地音乐分析","Local music analysis")+"   ·   AI"
     glyph:"scan-search"
-    width:Math.min(970,Overlay.overlay.width-42);height:Math.min(698,Overlay.overlay.height-42)
+    width:Math.min(970,Overlay.overlay.width-42);height:Math.min(736,Overlay.overlay.height-42)
     property int page:0
     property var track:({})
     property string folder:""
     property bool four:false
     property bool roformer:false
     property bool chooseMert:false
-    readonly property bool cpuOnly:page===5 || (page===2 && roformer)
+    readonly property bool cpuOnly:page===5
+    property string submitError:""
     readonly property bool musicIndex:page===1 && chooseMert
     readonly property string modelName:musicIndex?"MERT":"CLAP"
     readonly property int indexed:(musicIndex?s.mertCount:s.indexed)||0
@@ -45,19 +46,33 @@ Sheet {
     onMusicIndexChanged:indexedOnly.checked=false
     onPageChanged:if(visible && page<2 && !busy)Ai.refreshCount()
     function show(t,i) {
-        if(!busy || !source)track=t||{}
-        page=busy?({similar:1,separate:2,notes:3,voice:4,speech:5,tags:6})[s.operation]||0:i
+        track=t||{}
+        page=i
         selection=rangeAvailable
         Ai.refreshCount()
         open()
         if(page===0)Qt.callLater(()=>words.forceActiveFocus())
     }
+    function showQueue(){queueSheet.open()}
     function run(op) {
-        if(busy)return
-        Ai.run(op,{id:track.id||"",mert:musicIndex,query:words.text,language:speechCodes[languageBox.currentIndex]||"",compute:App.prefs.aiBackend,folder:folder,four:four,roformer:roformer,voiceGate:voiceGate,threshold:threshold,minimum:minimum,indexedOnly:indexedOnly.checked && indexed>0,
+        submitError=""
+        const result=Ai.run(op,{queue:true,vramMiB:App.prefs.aiVram,precision:["auto","fp32","fp16"][App.prefs.aiPrecision],
+                   chunkSeconds:App.prefs.aiChunk,overlapPercent:App.prefs.aiOverlap,id:track.id||"",mert:musicIndex,query:words.text,language:speechCodes[languageBox.currentIndex]||"",compute:App.prefs.aiBackend,folder:folder,four:four,roformer:roformer,voiceGate:voiceGate,threshold:threshold,minimum:minimum,indexedOnly:indexedOnly.checked && indexed>0,
                    dsdPcmRate:App.prefs.dsdPcmRate,dsdLowpass:App.prefs.dsdLowpass,dsdGain:App.prefs.dsdGain,
                    from:selection && rangeAvailable?App.from:0,length:selection && rangeAvailable?App.to-App.from:0})
+        if(result.error)submitError=result.error
+        else if(result.queued)queueSheet.open()
     }
+    AiQueue {
+        id:queueSheet
+        onRecalled:record=>{
+            panel.chooseMert=!!record.mert;panel.roformer=!!record.roformer
+            panel.track=App.library.entry(record.id||"")
+            if(record.operation==="terms")words.text=record.query||""
+            panel.page=({similar:1,separate:2,notes:3,voice:4,speech:5,tags:6})[record.operation]||0
+        }
+    }
+    function button(label) {return busy?Ui.t("加入队列","Queue"):label}
     function play(t) {App.enqueue(t.id,2)}
     function stemName(key) {
         return ({vocals:Ui.t("人声","Vocals"),accompaniment:Ui.t("伴奏","Accompaniment"),
@@ -87,15 +102,15 @@ Sheet {
                 model:Ui.en?["Text search","Similar music","Stems","Notes","Pitch","Transcribe","Labels"]:["文字搜索","相似音乐","音源分离","音符识别","音高跟踪","语音转录","声音标签"]
                 Btn {
                     required property int index;required property string modelData
-                    active:panel.page===index;flat:true;glyph:Ui.scale>1.08 && !active?"":["search","audio-lines","split","music-2","activity","languages","tags"][index];text:modelData
+                    active:panel.page===index;flat:true;glyph:(Ui.scale>1.08 || Ui.en || panel.width<880) && !active?"":["search","audio-lines","split","music-2","activity","languages","tags"][index];text:modelData
                     onClicked:panel.page=index
                 }
             }
             Item {Layout.fillWidth:true}
             Choice {
-                visible:!panel.cpuOnly;Layout.preferredWidth:144;dropWidth:220
-                selectedIndex:App.prefs.aiBackend;enabled:!panel.busy
-                model:[Ui.t("自动","Automatic"),"CPU","DirectML"]
+                visible:!panel.cpuOnly;Layout.preferredWidth:115;dropWidth:220
+                selectedIndex:App.prefs.aiBackend
+                model:[Ui.t("自动","Automatic"),"CPU","DirectML","CUDA"]
                 onActivated:i=>App.setting("aiBackend",i)
                 Tip {visible:parent.hovered && !!Ai.models.gpu;text:Ai.models.gpu||""}
             }
@@ -105,11 +120,11 @@ Sheet {
             visible:panel.page===0;Layout.fillWidth:true;spacing:9
             Field {
                 id:words;objectName:"aiWords";Layout.fillWidth:true;glyph:"search";canClear:true;maximumLength:512
-                Layout.preferredHeight:38;fontSize:14;enabled:!panel.busy
+                Layout.preferredHeight:38;fontSize:14
                 placeholderText:Ui.t("描述想听的音乐，例如「轻快的钢琴和弦乐」","Describe a sound, e.g. gentle piano with strings")
                 onAccepted:if(find.enabled)panel.run("terms")
             }
-            Btn {id:find;primary:true;glyph:"search";text:Ui.t("搜索音乐","Search music");Layout.preferredHeight:38;enabled:!panel.busy && panel.searchReady && words.text.trim()!=="";onClicked:panel.run("terms")}
+            Btn {id:find;primary:true;glyph:"search";text:panel.button(Ui.t("搜索音乐","Search music"));Layout.preferredHeight:38;enabled:panel.searchReady && words.text.trim()!=="";onClicked:panel.run("terms")}
         }
         RowLayout {
             visible:panel.page!==0;Layout.fillWidth:true;spacing:12
@@ -119,41 +134,41 @@ Sheet {
                 Txt {Layout.fillWidth:true;text:panel.source?Ui.title(panel.track):Ui.t("请先选中本地歌曲","Select a local track");strong:true;size:16;color:Ui.ink}
                 Txt {Layout.fillWidth:true;text:panel.source?[panel.track.artist,Ui.format(panel.track),Ui.time(panel.track.duration)].filter(Boolean).join("    ·    "):"";color:Ui.muted}
             }
-            Btn {visible:App.current.type==="file" && panel.track.id!==App.current.id;text:Ui.t("使用当前曲目","Use current track");enabled:!panel.busy;onClicked:{panel.track=App.current;panel.selection=panel.rangeAvailable}}
-            Btn {visible:panel.page===6;primary:true;glyph:"tags";text:Ui.t("推荐声音标签","Suggest labels");enabled:!panel.busy && panel.source && Ai.models.search;onClicked:panel.run("tags")}
-            Choice {visible:panel.page===1;Layout.preferredWidth:133;dropWidth:185;enabled:!panel.busy
+            Btn {visible:App.current.type==="file" && panel.track.id!==App.current.id;text:Ui.t("使用当前曲目","Use current track");onClicked:{panel.track=App.current;panel.selection=panel.rangeAvailable}}
+            Btn {visible:panel.page===6;primary:true;glyph:"tags";text:panel.button(Ui.t("推荐声音标签","Suggest labels"));enabled:panel.source && Ai.models.search;onClicked:panel.run("tags")}
+            Choice {visible:panel.page===1;Layout.preferredWidth:133;dropWidth:185
                 model:["CLAP","MERT"];selectedIndex:panel.chooseMert?1:0;onActivated:i=>panel.chooseMert=i===1}
-            Btn {visible:panel.page===1;primary:true;glyph:"audio-lines";text:Ui.t("查找相似音乐","Find similar tracks");enabled:!panel.busy && panel.source && panel.searchReady;onClicked:panel.run("similar")}
+            Btn {visible:panel.page===1;primary:true;glyph:"audio-lines";text:panel.button(Ui.t("查找相似音乐","Find similar tracks"));enabled:panel.source && panel.searchReady;onClicked:panel.run("similar")}
         }
         RowLayout {
             visible:panel.page<2;Layout.fillWidth:true;spacing:8
             Txt {color:Ui.muted;text:panel.modelName+"   ·   "+Ui.t("已索引 ","Indexed ")+panel.indexed+" / "+(panel.s.total||0);Layout.fillWidth:true}
             Txt {visible:panel.showResults && tracks.count>0;text:Ui.t("余弦相似度","Cosine similarity");color:Ui.muted;size:11}
-            Toggle {id:indexedOnly;small:true;enabled:!panel.busy && panel.indexed>0;tip:Ui.t("仅搜索已建索引的歌曲","Search indexed tracks only")}
+            Toggle {id:indexedOnly;small:true;enabled:panel.indexed>0;tip:Ui.t("仅搜索已建索引的歌曲","Search indexed tracks only")}
             Txt {text:Ui.t("只搜已索引","Indexed only");color:Ui.text}
             Btn {glyph:"trash-2";flat:true;tip:Ui.t("清除本地 AI 索引","Clear local AI index");enabled:!panel.busy && panel.indexed>0;onClicked:clearIndex.open()}
-            Btn {glyph:"database";flat:true;text:Ui.t("更新索引","Update index");enabled:!panel.busy && panel.searchReady;onClicked:panel.run("index")}
+            Btn {glyph:"database";flat:true;text:panel.button(Ui.t("更新索引","Update index"));enabled:panel.searchReady;onClicked:panel.run("index")}
         }
         RowLayout {
             visible:panel.page===3 || panel.page===4 || panel.page===5;Layout.fillWidth:true;spacing:10
             Choice {
-                visible:panel.rangeAvailable;Layout.preferredWidth:183;enabled:!panel.busy
+                visible:panel.rangeAvailable;Layout.preferredWidth:183
                 model:[Ui.t("整曲","Entire track"),Ui.t("选区 ","Range ")+Ui.time(App.to-App.from,true)]
                 selectedIndex:panel.selection?1:0;onActivated:i=>panel.selection=i===1
             }
             Txt {visible:panel.page===5;text:Ui.t("语言","Language");color:Ui.muted}
-            Choice {id:languageBox;visible:panel.page===5;Layout.preferredWidth:171;enabled:!panel.busy
+            Choice {id:languageBox;visible:panel.page===5;Layout.preferredWidth:171
                 selectedIndex:0;model:[Ui.t("自动检测","Auto-detect"),"中文","English","日本語","한국어","Français","Deutsch","Español","Italiano","Русский","Português"]}
             Txt {visible:panel.page===4;text:Ui.t("有声阈值","Voicing threshold");color:Ui.muted}
-            Num {visible:panel.page===4;Layout.preferredWidth:90;value:panel.voiceGate;enabled:!panel.busy;minimum:.01;maximum:.99;decimals:2;step:.01;onEdited:n=>panel.voiceGate=n}
+            Num {visible:panel.page===4;Layout.preferredWidth:90;value:panel.voiceGate;minimum:.01;maximum:.99;decimals:2;step:.01;onEdited:n=>panel.voiceGate=n}
             Txt {visible:panel.page===3;text:Ui.t("音符阈值","Threshold");color:Ui.muted}
-            Num {visible:panel.page===3;Layout.preferredWidth:78;value:panel.threshold;enabled:!panel.busy;minimum:.1;maximum:.85;decimals:2;step:.05;onEdited:n=>panel.threshold=n}
+            Num {visible:panel.page===3;Layout.preferredWidth:78;value:panel.threshold;minimum:.1;maximum:.85;decimals:2;step:.05;onEdited:n=>panel.threshold=n}
             Txt {visible:panel.page===3;text:Ui.t("最短时长","Minimum length");color:Ui.muted}
-            Num {visible:panel.page===3;Layout.preferredWidth:90;value:panel.minimum;enabled:!panel.busy;minimum:30;maximum:1200;decimals:0;step:10;suffix:"ms";onEdited:n=>panel.minimum=n}
+            Num {visible:panel.page===3;Layout.preferredWidth:90;value:panel.minimum;minimum:30;maximum:1200;decimals:0;step:10;suffix:"ms";onEdited:n=>panel.minimum=n}
             Item {Layout.fillWidth:true}
-            Btn {visible:panel.page===5;primary:true;glyph:"languages";text:Ui.t("转录语音","Transcribe");enabled:panel.source && Ai.models.speech && !panel.busy;onClicked:panel.run("speech")}
-            Btn {visible:panel.page===4;primary:true;glyph:"activity";text:Ui.t("跟踪基频","Track pitch");enabled:panel.source && Ai.models.voice && !panel.busy;onClicked:panel.run("voice")}
-            Btn {visible:panel.page===3;primary:true;glyph:"music-2";text:Ui.t("识别音符","Extract notes");enabled:panel.source && Ai.models.notes && !panel.busy;onClicked:panel.run("notes")}
+            Btn {visible:panel.page===5;primary:true;glyph:"languages";text:panel.button(Ui.t("转录语音","Transcribe"));enabled:panel.source && Ai.models.speech;onClicked:panel.run("speech")}
+            Btn {visible:panel.page===4;primary:true;glyph:"activity";text:panel.button(Ui.t("跟踪基频","Track pitch"));enabled:panel.source && Ai.models.voice;onClicked:panel.run("voice")}
+            Btn {visible:panel.page===3;primary:true;glyph:"music-2";text:panel.button(Ui.t("识别音符","Extract notes"));enabled:panel.source && Ai.models.notes;onClicked:panel.run("notes")}
         }
         ColumnLayout {
             visible:panel.page===2;Layout.fillWidth:true;spacing:10
@@ -162,15 +177,15 @@ Sheet {
                 Choice {
                     model:["HTDemucs","BS-RoFormer"]
                     Layout.preferredWidth:164;selectedIndex:panel.roformer?1:0
-                    enabled:!panel.busy;onActivated:i=>{panel.roformer=i===1;if(panel.roformer)panel.four=false}
+                    onActivated:i=>{panel.roformer=i===1;if(panel.roformer)panel.four=false}
                 }
                 Choice {
                     model:Ui.en?["Vocals and accompaniment","Drums, bass, other and vocals"]:["人声与伴奏 · 2 轨","鼓、贝斯、其他乐器与人声 · 4 轨"]
                     Layout.preferredWidth:Ui.en?278:240;selectedIndex:panel.four?1:0
-                    enabled:!panel.busy && !panel.roformer;onActivated:i=>panel.four=i===1
+                    enabled:!panel.roformer;onActivated:i=>panel.four=i===1
                 }
                 Choice {
-                    visible:panel.rangeAvailable;Layout.preferredWidth:172;enabled:!panel.busy
+                    visible:panel.rangeAvailable;Layout.preferredWidth:172
                     model:[Ui.t("整曲","Entire track"),Ui.t("选区 ","Range ")+Ui.time(App.to-App.from,true)]
                     selectedIndex:panel.selection?1:0;onActivated:i=>panel.selection=i===1
                 }
@@ -180,8 +195,8 @@ Sheet {
             RowLayout {
                 Layout.fillWidth:true
                 Field {readOnly:true;Layout.fillWidth:true;text:panel.folder;placeholderText:Ui.t("选择输出文件夹","Select an output folder")}
-                Btn {glyph:"folder-open";text:Ui.t("浏览","Browse");enabled:!panel.busy;onClicked:choose.open()}
-                Btn {primary:true;glyph:"split";text:Ui.t("开始分离","Separate");enabled:(panel.roformer?Ai.models.roformer:Ai.models.separation) && panel.source && !panel.busy && !!panel.folder;onClicked:panel.run("separate")}
+                Btn {glyph:"folder-open";text:Ui.t("浏览","Browse");onClicked:choose.open()}
+                Btn {primary:true;glyph:"split";text:panel.button(Ui.t("开始分离","Separate"));enabled:(panel.roformer?Ai.models.roformer:Ai.models.separation) && panel.source && !!panel.folder;onClicked:panel.run("separate")}
             }
         }
         Rectangle {
@@ -258,7 +273,7 @@ Sheet {
                          panel.page===3?!Ai.models.notes?Ui.t("未找到 Basic Pitch 模型","Basic Pitch model unavailable"):
                          panel.notes.id===panel.track.id && panel.notes.id?Ui.t("未检测到音符，可降低阈值或缩短最短时长","No notes found. Try a lower threshold or minimum length."):
                          Ui.t("识别复音音高和起止时间，可导出 MIDI 与 CSV","Detect polyphonic notes and timing for MIDI or CSV export"):
-                         panel.page===2?!(panel.roformer?Ai.models.roformer:Ai.models.separation)?Ui.t("缺少所选分离模型","Selected separation model unavailable"):panel.roformer?Ui.t("CPU 分离，建议预留 8 GiB 可用内存","CPU separation. Allow 8 GiB of free memory."):Ui.t("分离完成后可在这里试听各音轨","Listen to each stem here after separation"):
+                         panel.page===2?!(panel.roformer?Ai.models.roformer:Ai.models.separation)?Ui.t("缺少所选分离模型","Selected separation model unavailable"):panel.roformer?Ui.t("自动分块与重叠拼接，可在「资源与队列」调整显存和精度。","Adjust memory, precision and overlap in Resources & queue."):Ui.t("分离完成后可在这里试听各音轨","Listen to each stem here after separation"):
                          panel.musicIndex && !Ai.models.mert?Ui.t("未找到 MERT 模型","MERT model unavailable"):
                          !panel.musicIndex && !Ai.models.search?Ui.t("缺少 CLAP 模型或词表","CLAP models or tokenizer missing"):
                          !panel.searchReady?Ui.t("请先导入本地音频","Import local tracks first"):panel.showResults?Ui.t("没有其他匹配的曲目","No other tracks to display"):
@@ -277,10 +292,11 @@ Sheet {
                 }
             }
         }
-        Txt {visible:!!text;Layout.fillWidth:true;color:Ui.amber;wrapMode:Text.Wrap;maximumLineCount:3;text:panel.s.error||panel.s.detail||""}
+        Txt {visible:!!text;Layout.fillWidth:true;color:Ui.amber;wrapMode:Text.Wrap;maximumLineCount:3;text:panel.submitError||panel.s.error||panel.s.detail||panel.s.fallback||""}
         RowLayout {
             Layout.fillWidth:true
-            Icon {name:"cpu";side:15;ink:Ui.muted}
+            Btn {glyph:"cpu";flat:true;text:Ui.t("资源与队列","Resources & queue")+(Ai.queued.length?"  "+Ai.queued.length:"");onClicked:queueSheet.open()}
+            Line {Layout.preferredWidth:1;Layout.preferredHeight:16;color:Ui.rim}
             Txt {
                 Layout.fillWidth:true;size:11;color:Ui.muted
                 readonly property bool currentResult:panel.page===(({similar:1,separate:2,notes:3,voice:4,speech:5,tags:6,index:panel.s.mert?1:0})[panel.s.operation]||0)
@@ -289,7 +305,10 @@ Sheet {
                     && (panel.page!==2 || panel.roformer===(panel.output.model==="BS-RoFormer"))
                 text:currentResult && panel.s.cancelled?Ui.t("任务已取消","Cancelled"):currentResult && panel.s.backend?
                     (panel.s.audioBackend||panel.s.backend)+"    ·    "+Ui.fmt(panel.s.ms/1000,2)+" s":
-                    panel.cpuOnly || App.prefs.aiBackend===1 || panel.page===3 && !App.prefs.aiBackend?"CPU":Ai.models.gpu||"CPU"
+                    panel.cpuOnly || App.prefs.aiBackend===1 || panel.page===3 && !App.prefs.aiBackend?"CPU":
+                    App.prefs.aiBackend===3 || (!App.prefs.aiBackend && Ai.models.cuda)?
+                        (Ai.models.cuda?"CUDA · "+Ai.models.cudaGpu:Ui.t("CUDA 不可用，将使用 CPU","CUDA unavailable, using CPU")):
+                        (Ai.models.gpu?"DirectML · "+Ai.models.gpu:"CPU")
                 HoverHandler {id:gpuHover}
                 Tip {visible:gpuHover.hovered && !!panel.s.fallback;text:panel.s.fallback||""}
             }

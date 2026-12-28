@@ -546,7 +546,7 @@ void Catalog::importPaths(const QStringList &paths,int action,bool monitor) {
     connect(future,&QFutureWatcher<Batch>::finished,this,[this,future,action,job,monitor]{
         auto batch=future->future().takeResult();
         future->deleteLater();
-        if(job->stop()) {--scanCount;emit importingChanged();return;}
+        if(job->stop()) {--scanCount;emit importingChanged();emit importFinished(action,{},{},true);return;}
         // Bound each write burst, then yield to playback, user input and paint
         // events. Keep the original playlist order across transaction boundaries.
         auto *timer=new QTimer(this);
@@ -642,6 +642,7 @@ void Catalog::importPaths(const QStringList &paths,int action,bool monitor) {
             if(modified)emit reloaded();
             --scanCount;emit importingChanged();
             if(completed && !added.isEmpty()) emit imported(added,action);
+            emit importFinished(action,completed?added:QStringList{},failure.isEmpty()?batch.errors.mid(0,3).join("\n"):failure,job->stop());
             if(!failure.isEmpty()) emit warning(failure);
             else if(completed && !batch.errors.isEmpty() && (action || !changed)) emit warning(batch.errors.mid(0,3).join("\n"));
         });

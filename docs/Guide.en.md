@@ -76,7 +76,7 @@ The direct path skips dither. Ineligible sources use the normal floating-point p
 
 ## Live meters and docking
 
-Choose the input to the processing chain, post-DSP or pre-output tap. Input taps see decoded audio after any required resampling. Multichannel plots use the main left and right channels. Use the overlay to compare against the input spectrum.
+Choose the chain input, a specific enabled DSP stage or effect, post-DSP or pre-output. Input taps see decoded audio after any required resampling. Multichannel plots use the main left and right channels. Use the overlay to compare against the input spectrum.
 
 ### Arrange meters
 
@@ -122,15 +122,45 @@ Open **Help → Accuracy results** to inspect and copy the recorded results. Cho
 
 **Music features** include tempo, key, chords, pitch and structure estimated by signal processing. Dense mixes or percussion can give ambiguous results. Duplicate candidates use title and duration. Library similarity uses MFCC and other descriptors. Press Ctrl+K for a separate CLAP or MERT search.
 
+## Multichannel and spatial analysis
+
+Open **Alt+5 → Spatial** after analyzing a track or selection. Examine channel energy, pairwise correlation, the matrix, octave-band levels and the energy trajectory across 2–24 decoded channels. Use the level and content together to interpret a highly correlated pair.
+
+Speaker positions use the declared layout when available. An inferred layout is marked. Direction, surround and height shares describe signal energy and omit your physical listening environment. For first-order four-channel AmbiX choose ACN / SN3D with W, Y, Z, X channel order. Keep ordinary quadraphonic sources in speaker mode.
+
+### External analyzers
+
+In **Alt+5 → Plug-ins**, run Windowed dynamics with a window and an activity threshold. To use another analyzer, review its executable and local manifest. An analyzer receives the source PCM and runs with your user privileges. Use trusted code only. The included SDK contains an example, a public header and the protocol specification.
+
 ## Alignment, null and ABX
 
 Assign seekable recordings to A and B from files or the queue. Place the reference anchor near a shared transient. Automatic alignment uses cross-correlation within up to three seconds either way. Try a manual B offset for different introductions or weak matches. Positive offset reads later samples from B.
+
+Use Fixed delay for copies recorded against the same sample clock. Try Linear drift first for separate recorders. Positive ppm advances the read position in B progressively. At 100 ppm the difference grows to about 60 ms after ten minutes. Nonlinear drift fits a smooth map between accepted anchors to follow changing speed. Edits, single tones, silence or repetitive patterns can make alignment ambiguous.
+
+Check accepted anchors, the linear fit error and the actual mode in Time drift. Insufficient evidence can cause a fallback to fixed delay. Turn off automatic alignment to enter the B offset in milliseconds and clock error in ppm. The number of decimal places displayed does not guarantee corresponding accuracy on every source.
+
+Detect only leaves polarity unchanged. Auto-correct flips both B channels if polarity inversion is detected. Inspect channel correlations separately if just one channel is inverted. Click Compare to apply parameter changes.
 
 Loudness matching attenuates the louder source. It uses indexed full-track LUFS when available for both tracks, otherwise a reference excerpt. The comparison runs on the overlapping interval at a common rate capped at 192 kHz.
 
 A, B, X and difference monitoring share a timeline. Listening switches use a short 5 ms transition. The numerical null uses aligned, level-adjusted A minus B. Fractional delay, clock drift, phase and resampling can all contribute to a residual.
 
-In each blind round X is randomly assigned to A or B and plots are hidden. Listen as needed before answering. The one-sided binomial probability gives the chance of at least this many correct answers under fair guessing. Decide on the trial count in advance and keep all submitted rounds.
+### Phase, delay and residuals
+
+Phase is relative to A and group delay is in milliseconds. Use high-coherence bands for interpretation. Weak or incoherent bins can have no delay or phase value. Fast phase changes can wrap. Select the comparison FFT size and run Compare again. Periodic Hann windows use 75% overlap with leading and trailing partial windows. A third-octave band spanning fewer than three bins has limited resolution.
+
+Residual over time shows interval RMS and peak plus the absolute frame and channel of the largest error. Export the comparison and trial JSON, aligned A or B, or the A minus B residual. These stereo float32 WAV files use the measured overlap, polarity, timing and gains with no extra normalization. Lower the playback level before listening because the residual may exceed 0 dBFS.
+
+### Perceptual estimates
+
+A is the reference and B is the test. In PEAQ select Basic, Advanced or Off and set the SPL of a full-scale sine, then run Compare. Both pairs are converted to a common 48 kHz grid. Basic uses eleven model output variables and Advanced uses five. DI is the distortion index. ODG near zero indicates a small predicted impairment and −4 corresponds to very annoying. The neural estimate can slightly exceed these nominal anchors.
+
+GstPEAQ is a research estimate. Upstream reports that its results fall outside some ITU-R BS.1387-1 conformance tolerances. It does not provide certification or a subjective MOS. Less than a second of overlap, silent inputs and incomplete model outputs can prevent a grade. Auditory masking separately estimates noise-to-mask ratio, above-mask fraction and weighted log spectral distance by Bark band.
+
+### Blind listening
+
+In each blind round X is randomly assigned to A or B and plots are hidden. Listen as needed before answering. The one-sided binomial probability gives the chance of at least this many correct answers under fair guessing. Decide on the trial count in advance and keep all submitted rounds. The displayed significance threshold is 0.05. The 95% Wilson interval estimates your correct-answer rate. It does not describe the probability of the two recordings being identical.
 
 ## DSP and plug-ins
 
@@ -142,11 +172,19 @@ The rack includes 10, 15 and 31-band graphic EQ, parametric EQ, IIR and FIR filt
 
 Press **Alt+7**, choose the plug-in module and load a trusted x64 effect or scan a folder. A scan inspects up to 256 modules. Chain up to eight VST3 or CLAP effects in any order. Select a slot to bypass, move, remove or reload it. Enable the module and turn off global bypass.
 
-Each slot runs in its own process with your user permissions. Failures bypass the affected slot. Reload it after addressing the cause. Review plug-in paths and authorize the plug-ins again when reopening projects. The stopped preview skips external effects. Play audio and select the post-DSP tap to inspect their output.
+Each slot runs in its own process with your user permissions. On a live failure, the slot falls back to delayed dry audio while a worker attempts to restore its parameters and last captured state. A warmed-up replacement fades in. Recovery is limited to one attempt in 30 seconds and three recoveries per instance. Repeated failures leave the slot bypassed. Reload it after addressing the cause. Review plug-in paths and authorize the plug-ins again when reopening projects. The stopped preview skips external effects. Play audio and select the post-DSP tap to inspect their output.
 
 The generic controls cover up to 512 parameters. Choose **Capture plugin state** to read the internal state of a compatible plug-in, up to 2 MiB per slot. Automation interpolates linearly between source timeline points. Each effect accepts up to 32 lanes and 256 points per lane. Each processing step spans at most 256 frames.
 
 Delay compensation uses the latency reported by each effect. A Float32 main bus can have up to eight channels. Stereo effects process the front pair and delay the remaining channels to match. Rendering trims the accumulated delay at the start and flushes the tail. Native editors, MIDI instruments and multiple buses are outside this host's scope.
+
+A latency change updates the live report. If latency changes partway through an offline render, the job stops to prevent a shifted file. Wait for the plug-in settings to settle before rendering.
+
+### Synchronized nodes
+
+In DSP choose node analysis. Use the start, selection, playhead or a custom start for up to 600 seconds. A single pass captures enabled modules and effect slots, compensating cumulative reported plug-in latency. Intentional channel delays and filter phase remain. Global bypass yields only source and output. Multichannel processing supports up to eight channels.
+
+Gain, residual and similarity use the original input as reference. Overlay mean spectra or RMS timelines for any two stages. Changing the chain marks the stored report stale. Measure again before exporting. External effects require local trust.
 
 ## Inputs and streams
 
@@ -171,6 +209,34 @@ Enter the known fundamental. The meter fits sine and cosine components at the re
 ### Impulse and transfer
 
 Impulse mode shows arrival time, energy decay and ETC. Limited decay range prevents a reliable RT60 extrapolation. In two-channel transfer mode use left as reference and right as response to inspect magnitude, phase, group delay and correlation lag. SPL conversion requires a known reference and fixed gain. Recalibrate after changing microphone or preamp settings.
+
+## Room measurement and correction
+
+### Acquire an impulse response
+
+For an existing IR, load the recording, choose Impulse, and include the entire decay. Confirm direct arrival and enter a manual arrival in milliseconds if needed. If the left channel contains a broadband reference and the right channel a synchronous recording, choose Reference sweep → IR. Allow enough time for the response tail.
+
+Room sweep uses a 48 kHz exponential sine sweep from 20 Hz to 20 kHz. In Recorded sweep mode export the stereo excitation WAV with two timing pilots. Record the full playback externally. Open the recording and match the original level, sweep length and tail length. Start before the first pilot. Auralis estimates clock skew from the two pilots and corrects it before deconvolution.
+
+For live measurement, stop playback, leave comparison and use PCM with shared WASAPI devices. Disable direct microphone monitoring, automatic gain and enhancements. Lower the hardware volume and measure one speaker at a time. Choose Play & capture. Confirm the selected input channel, devices and OUT level before clicking Play & measure. The countdown lasts two seconds. Stop, mute, cancel or close the measurement window to abort. Auralis does not monitor the microphone back to the speakers.
+
+Export the IR as a mono float32 WAV. The sweep IR includes 50 ms of pre-roll, excluded from its transfer phase reference. Timing is relative to the synchronization pilot. Do not treat it as absolute propagation time. Export before replacing the result or exiting, as the raw samples are kept only in the current process.
+
+### Read the decay
+
+Schroeder integration produces the energy decay curve. ETC shows direct and reflected energy. EDT uses 0 to −10 dB, T20 uses −5 to −25 dB, T30 uses −5 to −35 dB. All extrapolate the fitted slope to 60 dB. RT60 uses valid T30 first, then T20. For a missing value check the observed interval, usable dynamic range, background and R². A short tail or isolated reflections may not support reverberation time estimation.
+
+C50 and C80 compare early and late energy with boundaries at 50 and 80 ms. D50 is the fraction in the first 50 ms. Ts is the energy centroid in time. Inspect octave decay and the waterfall for sustained narrow bands. Excess phase is relative to the minimum-phase response inferred from magnitude and can include propagation delay.
+
+Enter room dimensions and air temperature to compare measured low-frequency peaks against predicted axial, tangential and oblique modes. The rectangular model omits openings, absorption and irregular walls. For a deep cancellation, investigate placement first.
+
+### Microphone and headphone correction
+
+Microphone calibration accepts frequency in Hz and relative level in dB. Choose Subtract response for a measured microphone response, or Add correction for a supplied compensation. Only in-band magnitude and the equalizer fit change. The raw IR, decay, phase and SPL calibration are preserved.
+
+Choose Response file to use the previous measurement or import a measured and optional target curve. CSV, TSV, TXT, FRD and CAL files use Hz and dB as the first two columns. Include at least eight distinct frequencies over an octave. Use a target consistent with your headphone measurement fixture. With no target file, the default is flat plus the chosen tilt.
+
+Room correction defaults to cuts below 500 Hz. Adjust the upper limit, boost per band, target tilt and filter count. Inspect the predicted deviation, recommended preamp and up to 16 filters. Apply PEQ replaces the current parametric EQ and preserves master bypass. One undo is available. Verify the actual response at several listening positions after applying corrections.
 
 ## Reports and rendering
 
@@ -210,7 +276,9 @@ When global keys are enabled, use Ctrl+Alt with Space, Left, Right or Down for p
 
 ## Local AI
 
-Press **Ctrl+K** or right-click a local track in the library. The models in the models directory run on this computer. Automatic mode selects DirectML or CPU per task. Some accelerated models can fall back to the CPU. You can pause or cancel a job. An active inference block may take a moment to finish.
+Press **Ctrl+K** or right-click a local track in the library. The models in the models directory run on this computer. Automatic mode selects CUDA, DirectML or CPU per model and available hardware. CUDA requires the matching CUDA 13 add-on and a compatible NVIDIA driver. Quantized models such as Whisper run on the CPU. Inspect the completed job for its actual backend, runtime and any fallback.
+
+Open Inference resources and queue to set the memory budget, model precision and block size. Zero MiB selects automatic budgeting. Driver allocations can briefly exceed the observed budget. Up to 24 jobs can wait for one active inference worker. Pause, resume, cancel or promote a waiting task. An active block may need time to finish. Revisit up to ten recent results in this session.
 
 ### Text, similarity and labels
 
@@ -220,7 +288,7 @@ Similar music supports independent CLAP and MERT indexes. Clearing one index kee
 
 ### Stem separation
 
-Use HTDemucs for vocals and accompaniment, or drums, bass, other and vocals. BS-RoFormer uses CPU for two stems and requires 8 GiB of free memory. Choose the full track or a time selection from Offline analysis, browse to a destination and choose **Separate**. Audition the stems or append them to the queue. Output goes into a new subfolder as stereo 44.1 kHz 32-bit floating-point WAV.
+Use HTDemucs for vocals and accompaniment, or drums, bass, other and vocals. BS-RoFormer produces two stems. It can select a 2, 4 or 8 second context based on available RAM and GPU memory. Mixed FP16 is available on GPU. CPU uses quantized weights and floating-point activations. Increase overlap from 5% up to 75% at the cost of more inference work. Choose the full track or a time selection from Offline analysis, browse to a destination and choose **Separate**. Audition the stems or append them to the queue. Output goes into a new subfolder as stereo 44.1 kHz 32-bit floating-point WAV.
 
 ### Notes, pitch and transcription
 
@@ -231,6 +299,20 @@ Use HTDemucs for vocals and accompaniment, or drums, bass, other and vocals. BS-
 **Whisper** supports automatic or manual language selection. Correct each line and its timing, then export LRC, SRT, VTT or TXT. Confirm to use the draft as lyrics and replace the manual binding for the source track. For songs, try separating vocals first. Singing, noise and silence can cause errors or omissions.
 
 HTDemucs and MERT weights are licensed under CC BY-NC 4.0 for noncommercial use only. Check your rights to use both the source and any output.
+
+## AI control and MCP
+
+Open Settings → AI control · MCP and copy the desktop or independent configuration into an MCP client with stdio support. Enable local connections to control this desktop. Applications running as the same Windows user can read library metadata, selections and PCM samples. Your AI client may send data to its provider. Use only trusted clients.
+
+Import, export, DSP edits, playback, capture and external analyzers have separate session grants. Independent mode uses a separate library, allows local imports, exports and DSP edits, and disables playback and capture. Files are created in MCP Exports in the corresponding data directory. Disable the desktop switch to disconnect clients.
+
+Ask your assistant to call auralis_status, import audio, wait for the job and interpret measured results by frequency band. The docs/MCP.md file describes all 28 tools. The mcp folder contains configuration examples and an optional Python client.
+
+## Updates and incident reports
+
+Settings → About checks stable releases of huskyyy177/Auralis on GitHub manually or once per day if enabled. You choose when to download and install them. Independent analysis mode does not check for updates.
+
+Settings → Diagnostics lists up to 20 local incident reports. They contain time, version, component, exception code and available module offsets. They omit the library, audio and memory dumps. No automatic uploads occur. Review the content before sharing.
 
 ## DSD and SACD
 

@@ -1,0 +1,5 @@
+# Replace the example path with the installed location, or generate this
+# section with AuralisMcp.exe --standalone --config codex.
+[mcp_servers.auralis]
+command = 'C:\Auralis\AuralisMcp.exe'
+args = ["--standalone"]

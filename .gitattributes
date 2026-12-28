@@ -1,0 +1,2 @@
+# The Lite runtime build runs in Git Bash or MSYS2 on Windows.
+tools/*.sh text eol=lf

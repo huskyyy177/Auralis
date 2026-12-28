@@ -13,7 +13,8 @@ public:
     static QString model(const QString &name);
     static Map availability();
     Samples text(const QString &query);
-    void prepare(const QString &operation,bool roformer);
+    void prepare(const QString &operation,bool roformer,const Map &options={},const JobPtr &job={});
+    Map resources() const;
     Map speech(const Map &track,const Map &options,const JobPtr &job);
     VocalPtr voice(const Map &track,const Map &options,const JobPtr &job);
     NotePtr notes(const Map &track,const Map &options,const JobPtr &job);

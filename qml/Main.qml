@@ -9,7 +9,7 @@ ApplicationWindow {
     id: win
     objectName:"main"
     visible:true
-    title: "Auralis   ·   " + Ui.t("音频播放与分析工作站","Audio Playback & Analysis Workstation")
+    title: Qt.application.name + "   ·   " + Ui.t("音频播放与分析工作站","Audio Playback & Analysis Workstation")
     minimumWidth: Math.min(1110,Screen.desktopAvailableWidth)
     minimumHeight: Math.min(690,Screen.desktopAvailableHeight-40)
     width: Math.max(minimumWidth,Math.min(1580,Math.round(Screen.desktopAvailableWidth*.92)))
@@ -38,7 +38,7 @@ ApplicationWindow {
     property bool leaving:false
     property bool managingWindows:false
     property bool controlsFocus:activeFocusItem && (activeFocusItem instanceof TextInput || activeFocusItem instanceof TextEdit)
-    property bool popupActive:(page===0 && !!workspace.item?.showingSearch) || trackDetails.visible || handbook.visible || accuracyPanel.visible || localAi.visible || settings.visible || dialogs.opened || organizer.visible || actions.opened || chooseFormat.visible || marked.visible
+    property bool popupActive:(page===0 && !!workspace.item?.showingSearch) || trackDetails.visible || handbook.visible || accuracyPanel.visible || /*@full*/localAi.visible || /*@end*/settings.visible || dialogs.opened || organizer.visible || actions.opened || chooseFormat.visible || marked.visible
     readonly property var libraryFocus:page===0 && workspace.item?.focused?.id?workspace.item.focused:null
     readonly property var selectedTrack:libraryFocus||App.current
     property bool restoring:false
@@ -102,7 +102,7 @@ ApplicationWindow {
     }
     function openFolder(action=4) {importAction=action;folders.parentWindow=activeOwner();folders.open()}
     function openHandbook() {if(!active)activate(win);handbook.open()}
-    function openAi(t,i) {if(!active)activate(win);localAi.show(t||App.current,i||0)}
+    /*@full*/function openAi(t,i) {if(!active)activate(win);localAi.show(t||App.current,i||0)}/*@end*/
     function openAccuracy() {if(!active)activate(win);accuracyPanel.open()}
     function openSettings(i=0) {const w=activeOwner();if(w!==win)w.openSettings(i);else{settings.section=i;settings.open()}}
     function openDialog(kind,args) {const w=activeOwner();if(w!==win)w.openDialog(kind,args);else dialogs.show(kind,args || {})}
@@ -118,7 +118,7 @@ ApplicationWindow {
             options={frame:frame}
         }
         saveOptions=options||{}
-        const formats={lrc:"LRC (*.lrc)",srt:"SubRip (*.srt)",vtt:"WebVTT (*.vtt)",txt:"Text (*.txt)",mid:"MIDI (*.mid)",jpg:"JPEG (*.jpg *.jpeg)",png:"PNG (*.png)",webp:"WebP (*.webp)",gif:"GIF (*.gif)",bmp:"BMP (*.bmp)",json:"JSON (*.json)",auralis:Ui.t("分析工程 (*.auralis)","Auralis project (*.auralis)"),html:"HTML (*.html)",pdf:"PDF (*.pdf)",csv:"CSV (*.csv)",wav:"WAVE (*.wav)",flac:"FLAC (*.flac)",m4a:"MPEG-4 Audio (*.m4a)",mp3:"MP3 (*.mp3)",opus:"Ogg Opus (*.opus)",ogg:"Ogg Vorbis (*.ogg)",m3u8:"M3U8 (*.m3u8)",svg:"SVG (*.svg)"}
+        const formats={lrc:"LRC (*.lrc)",srt:"SubRip (*.srt)",vtt:"WebVTT (*.vtt)",txt:"Text (*.txt)",/*@full*/mid:"MIDI (*.mid)",/*@end*/jpg:"JPEG (*.jpg *.jpeg)",png:"PNG (*.png)",webp:"WebP (*.webp)",gif:"GIF (*.gif)",bmp:"BMP (*.bmp)",json:"JSON (*.json)",auralis:Ui.t("分析工程 (*.auralis)","Auralis project (*.auralis)"),html:"HTML (*.html)",pdf:"PDF (*.pdf)",csv:"CSV (*.csv)",wav:"WAVE (*.wav)",flac:"FLAC (*.flac)",m4a:"MPEG-4 Audio (*.m4a)",mp3:"MP3 (*.mp3)",opus:"Ogg Opus (*.opus)",ogg:"Ogg Vorbis (*.ogg)",m3u8:"M3U8 (*.m3u8)",svg:"SVG (*.svg)"}
         let types=ext ? [ext] : (kind==="region"||kind==="report")?["html","pdf","csv","json","svg"]:kind==="spectrum"?["csv","svg","json"]:(kind==="meter" || kind==="library")?["csv","json"]:(kind==="markers" || kind==="group")?["pdf","html","csv","json"]:["json"]
         if(types.length>1) {
             if(!active)activate(win)
@@ -142,8 +142,11 @@ ApplicationWindow {
         if(saveType==="image" && saveOptions.target) {
             const target=saveOptions.target
             Qt.callLater(function(){target.grabToImage(function(img){App.notifySaved(path,img.saveToFile(App.filePath(path)))})})
-        } else if(saveType==="notes" || saveType==="voice")Ai.saveAnalysis(path,saveType,saveSuffix==="mid")
+        }
+        /*@full*/
+        else if(saveType==="notes" || saveType==="voice")Ai.saveAnalysis(path,saveType,saveSuffix==="mid")
         else if(saveType==="captions")App.notifySaved(path,Ai.saveCaptions(path,saveSuffix))
+        /*@end*/
         else App.exportFile(path,saveType,saveOptions)
         saveOptions={}
     }
@@ -244,9 +247,11 @@ ApplicationWindow {
             act(Ui.t("设为 B 点并循环","Set B and loop"),"repeat",()=>App.setLoop(App.loopA<0?0:App.loopA,App.position,true),"]"),
             act(Ui.t("添加标记…","Add marker…"),"bookmark-plus",()=>openDialog("marker"),"M")]
         if(i===3)return [
+            /*@full*/
             act(Ui.t("本地 AI 搜索","Local AI search"),"scan-search",()=>openAi(selectedTrack,0),"Ctrl+K"),
             act(Ui.t("音源分离…","Separate stems…"),"split",()=>openAi(selectedTrack,2),"",selectedTrack.type==="file"),
             act(Ui.t("音符识别…","Extract notes…"),"music-2",()=>openAi(selectedTrack,3),"",selectedTrack.type==="file"),{},
+            /*@end*/
             act(Ui.t("分析当前音频","Analyze track"),"chart-area",()=>App.analyzeNow(false,true),"F5",!App.job.active),
             act(Ui.t("测量选区","Measure range"),"scan-line",()=>App.analyzeNow(true,true),"",App.to>App.from),
             act(Ui.t("测量快照…","Measurement snapshot…"),"camera",()=>openDialog("snapshot"),"",!App.compare.round),
@@ -322,7 +327,30 @@ ApplicationWindow {
     SettingsPane {id:settings}
     Handbook {id:handbook}
     Accuracy {id:accuracyPanel}
+    /*@full*/
+    Connections {
+        target:Mcp
+        function onShowView(page,detail){
+            if(page==="ai"){
+                const index=["terms","similar","separate","notes","voice","speech","tags"].indexOf(detail)
+                win.openAi(App.current,Math.max(0,index))
+                if(detail==="queue")Qt.callLater(()=>localAi.showQueue())
+                return
+            }
+            const i=["library","player","live","offline","quality","compare","dsp","measurement"].indexOf(page)
+            win.gotoPage(i)
+            if(!detail)return
+            Qt.callLater(()=>{
+                if(i>=5){let tool=win.tools.find(t=>t && t.page===i);if(tool)tool.showPanel(detail)}
+                else if(win.page===i && workspace.item) {
+                    if(i===4)workspace.item.showPanel(detail)
+                    if(i===3)workspace.item.kindIndex=Ui.offlineKinds.indexOf(detail)
+                }
+            })
+        }
+    }
     AiStudio {id:localAi}
+    /*@end*/
     Dialogs {id:dialogs}
     Organize {id:organizer}
     MarkedRanges {id:marked}
@@ -358,7 +386,7 @@ ApplicationWindow {
             RowLayout {
                 anchors.fill:parent;anchors.leftMargin:13;anchors.rightMargin:10;spacing:2
                 Image {source:"qrc:/assets/brand.png";sourceSize.width:64;sourceSize.height:64;Layout.preferredWidth:25;Layout.preferredHeight:25}
-                Txt {Layout.leftMargin:5;text:"Auralis";size:17;strong:true;font.family:Ui.latin;color:Ui.ink}
+                Txt {Layout.leftMargin:5;text:Qt.application.name;size:17;strong:true;font.family:Ui.latin;color:Ui.ink}
                 Line {vertical:true;color:Ui.rim;Layout.leftMargin:13;Layout.rightMargin:9}
                 Repeater {
                     model: Ui.en?["File","View","Playback","Analysis","DSP","Tools","Help"]:["文件","视图","播放","分析","DSP","工具","帮助"]
@@ -383,7 +411,7 @@ ApplicationWindow {
                     ink:Ui.muted;tip:App.device.name||text;onClicked:win.openSettings(1)
                 }
                 Line {vertical:true;color:Ui.rim;Layout.leftMargin:6;Layout.rightMargin:7}
-                Btn {glyph:"scan-search";text:Ai.state.busy?"AI  "+(Ai.state.progress||0)+"%":"AI";flat:true;ink:Ai.state.busy?Ui.accent:Ui.text;onClicked:win.openAi(win.selectedTrack,Ai.state.busy?({similar:1,separate:2,notes:3,voice:4,speech:5,tags:6})[Ai.state.operation]||0:0);tip:Ui.t("本地搜索和音源分离","Local search & separation")+"  Ctrl+K"}
+                /*@full*/Btn {glyph:"scan-search";text:Ai.state.busy?"AI  "+(Ai.state.progress||0)+"%":"AI";flat:true;ink:Ai.state.busy?Ui.accent:Ui.text;onClicked:win.openAi(win.selectedTrack,Ai.state.busy?({similar:1,separate:2,notes:3,voice:4,speech:5,tags:6})[Ai.state.operation]||0:0);tip:Ui.t("本地搜索和音源分离","Local search & separation")+"  Ctrl+K"}/*@end*/
                 Btn {glyph:"settings";text:win.width<1050*Ui.scale?"":Ui.t("设置","Settings");flat:true;onClicked:win.openSettings(0);tip:Ui.t("设置","Settings")+"  Ctrl+,"}
             }
         }
@@ -488,7 +516,7 @@ ApplicationWindow {
             }
         }
     }
-    Shortcut {sequence:"Ctrl+K";enabled:!win.popupActive;onActivated:win.openAi(win.selectedTrack,0)}
+    /*@full*/Shortcut {sequence:"Ctrl+K";enabled:!win.popupActive;onActivated:win.openAi(win.selectedTrack,0)}/*@end*/
     Shortcut {sequence:"Alt+I";enabled:!win.popupActive && win.selectedTrack.type==="file";onActivated:win.openDetails(win.selectedTrack)}
     Shortcut {sequence:"Ctrl+O";enabled:!win.popupActive;onActivated:win.openFiles(4)}
     Shortcut {sequence:"Ctrl+Shift+O";enabled:!win.popupActive;onActivated:win.openFolder(1)}

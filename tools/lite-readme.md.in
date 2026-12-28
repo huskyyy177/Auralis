@@ -1,0 +1,23 @@
+# Auralis Lite 1.2.0
+
+Windows x64 · 轻量音频工作站
+
+直接运行 **AuralisLite.exe**。请保留同目录的 DLL 和子目录。默认数据目录为 `%LOCALAPPDATA%\Auralis\Auralis Lite`，可与完整版并排使用。两个版本分别保存媒体库、设置、缓存和播放位置。要交换工作，可用 Ctrl+S 保存工程并在另一版打开。工程引用原始音频，请保留源文件。
+
+## 开始使用
+
+1. **Ctrl+O** 打开本地音频，也可拖入文件夹。**空格**播放或暂停。首次启动显示合成参考信号，默认不自动播放。
+2. **Alt+3** 打开实时仪表。**Alt+4** 打开离线分析，**F5** 计算整曲。**Alt+5** 查看响度、真峰、动态、空间音频与自定义分析器。
+3. **Alt+6** 在独立窗口对比录音。给 A 和 B 指定音频，选择时间漂移和极性处理方式，点击「计算对比」。支持分频残差、群延迟、Bark 听觉掩蔽、ABX 统计以及对齐和差分 WAV 导出。
+4. **Alt+7** 打开 DSP 和效果器。**Alt+8** 进入信号与声学测量。可导入脉冲响应、分析扫频录音、查看衰减瀑布图、拟合参数 EQ。现场测量会发声，操作前请降低硬件音量并关闭直通监听。
+5. 用 **Ctrl+E** 导出 WAV、FLAC、ALAC、AAC、MP3、Opus 或 Vorbis。**Ctrl+,** 打开设置，**F1** 查看中英手册。
+
+Lite 使用专门的音频编解码库和独立 WebP 封面解码器，不含本地模型、推理、神经网络感知评分或 MCP 服务。安装完整版时请放在另一个目录，以免不同编解码库相互覆盖。
+
+[中文手册](docs/Guide.zh.md) · [English guide](docs/Guide.en.md) · [测量精度记录](docs/Accuracy.html) · [分析器 SDK](sdk/README.md) · [组件授权](licenses/SOURCES.md) · [项目主页](https://github.com/huskyyy177/Auralis)
+
+## English quick start
+
+Run **AuralisLite.exe** in its own folder. The Lite and full editions can live side by side and keep separate settings and libraries. Press **Ctrl+,** to select English under 常规 → 界面语言, then **F1** for the guide. Use **Ctrl+O** to open audio, **F5** to analyze it and **Ctrl+E** to render. Use **Alt+6** for comparison, **Alt+7** for DSP and **Alt+8** for measurements. Lower the hardware volume before monitoring or running a sweep.
+
+The Lite package includes the audio player, analysis, comparison, room measurements, EQ, effects and analyzer SDK. It omits model inference, PEAQ and MCP. It runs locally without a separate Qt install, Python, a CUDA toolkit or a video codec pack. Use only trusted third-party effects and analyzers. See the licenses directory for component notices.

@@ -1,8 +1,10 @@
-# Auralis 1.1.0 工程与验证记录
+# Auralis 1.2.0 工程与验证记录
 
-[交互式报告](Accuracy.html) · [测量精度与原始记录](Accuracy.md) · [中文使用手册](Guide.zh.md) · [English guide](Guide.en.md)
+[1.2.0 定向验证](Validation-1.2.md) · [MCP 客户端与协议](MCP.md) · [分析 SDK](../sdk/README.md) · [历史交互式报告](Accuracy.html) · [测量精度与原始记录](Accuracy.md) · [中文使用手册](Guide.zh.md) · [English guide](Guide.en.md)
 
 ## 架构
+
+下表涵盖完整版。两个版本共享音频和图形引擎。Lite 从编译目标中移除模型推理、GPU 推理宿主、MCP、GstPEAQ 与相关入口，保留插件宿主、独立分析器、Bark 掩蔽和通用 DSP。详见[版本差异与构建](Lite.md)。
 
 | 范围 | 源码 | 运行方式 |
 |---|---|---|
@@ -13,8 +15,12 @@
 | 实时与离线分析 | Monitor.cpp、Spectral.cpp、Vector.cpp、Analysis.cpp、Detail.cpp、Scales.cpp、Music.cpp | 实时测量由独立工作线程接收快照。FFTW3f 用于 FFT 和逆变换，双精度 FFTW 用于传输测量。Highway 动态选择 SIMD，libebur128 计算响度，Eigen 用于音乐特征运算。 |
 | DSP 与插件 | Dsp.cpp、Plugins.cpp、Vst.cpp、host/ | 独立线程构建 DSP，切换处理链时交叉淡化。直接 FIR 与分区卷积复用 SIMD 内核。最多 8 个 VST3 / CLAP 插槽各自使用独立 x64 宿主进程。进程隔离有助于崩溃恢复，插件仍以当前用户权限执行。 |
 | DSD 与 SACD | Dsd.cpp、Dst.cpp、DsdPcm.cpp、DsdOutput.cpp、AsioPort.cpp | DSF、DSDIFF、部分 DST 和未加密 SACD 镜像。独立 DSD 数据源可走 PCM 转换、DoP 或原生 ASIO DSD。 |
-| 本地 AI | LocalAI.cpp、Inference.cpp、Notes.cpp、Voice.cpp、Transcriber.cpp、qml/Ai*.qml | ONNX Runtime 按需载入模型，CPU / DirectML 推理。AI 索引独立使用 SQLite。|
-| 测量和对比 | Measurement.cpp、Comparison.cpp、Audition.h | 单音拟合、谐波残差、双音互调、脉冲与双通道传输。双路按样本时间同步，监听切换 5 ms 平滑，离线差分单独计算。 |
+| 本地 AI | LocalAI.cpp、Inference.cpp、Notes.cpp、Voice.cpp、Transcriber.cpp、qml/Ai*.qml | CPU 使用本地 ONNX Runtime。AuralisGpu 子进程加载 DirectML 或独立的 CUDA 13 运行库。AI 索引独立使用 SQLite。|
+| 测量、校正 | Measurement.cpp、Sweep.cpp、Acoustics.cpp、Correction.cpp | 单双音、ESS、双通道传递函数和反卷积、Schroeder 衰减、房间模态、幅度校准与数字滤波器拟合。 |
+| 音频对比 | Alignment.cpp、Comparison.cpp、Perception.cpp、Peaq.cpp、Audition.h | 共享时间映射、立体声差分、频域功率和互谱、感知评价、5 ms 监听切换、ABX。GstPEAQ 使用独立 DLL。 |
+| 节点与空间 | Nodes.cpp、Dsp.cpp、Spatial.cpp | 延迟补偿后的逐节点统计、1–24 声道解码与 2–24 声道空间分析、四声道一阶 AmbiX。 |
+| MCP 与扩展 | mcp/、Control.cpp、ControlAudio.cpp、Extensions.cpp、sdk/ | JSON-RPC stdio 通过同用户管道调用应用。分析器通过独立进程接收带参数的浮点帧流。 |
+| 维护 | Maintenance.cpp | Qt Network 查询固定 GitHub 项目，选用 HEAD 重定向和发布 API。异常信息仅写本机。 |
 | 库、任务及会话 | Catalog.cpp、Cache.cpp、Organize.cpp、Studio.cpp、Transport.cpp、Jobs.cpp、Reports.cpp | SQLite WAL 与 FTS5 trigram。媒体探测在后台，落库复用语句，每批 256 行或约 5 ms 后交还事件循环。Zstandard 压缩分析结果。播放队列按可见行读取。 |
 
 ### 计算与缓存约定
@@ -29,7 +35,7 @@
 
 面向 Windows 10/11 x64，实际开发机使用 Windows 11、MSVC 14.44、Windows SDK 26100、Qt 6.8.3 MSVC 2022 x64、CMake 4.4.4 和 Ninja。建议使用同版 Qt，QRhi 使用私有 GUI 头文件。安装 Qt Quick、Qt Quick Controls、Dialogs、Qt SVG、Qt SQL 的 SQLite 驱动、Qt Concurrent、Network 与 Shader Tools。
 
-源码内已保留该构建所需的本地依赖。third_party/native 包含头文件、导入库及 x64 DLL，third_party/ffmpeg 包含 FFmpeg 开发头文件、导入库和运行 DLL。third_party/onnx 提供原生推理依赖。TagLib、SoundTouch 和 libebur128 从源码编译。模型文件只保存在 Auralis/models 中。构建过程不会下载或重新转换模型。发布时 Qt 和 MSVC 运行文件必须与应用放在同一运行目录结构中。
+third_party/native 包含头文件、导入库及 x64 DLL，third_party/ffmpeg 包含 FFmpeg 开发头文件、导入库和完整版运行 DLL。third_party/onnx 提供完整版原生推理依赖。TagLib、SoundTouch 和 libebur128 从源码编译。完整版部署需要先从[同版主包](https://github.com/huskyyy177/Auralis/releases/download/v1.2.0/Auralis-1.2.0-win-x64.zip)将 `Auralis/models` 放到仓库根目录下相同路径。模型独立于 Git 源码，构建过程不会下载或重新转换模型。发布时 Qt 和 MSVC 运行文件必须与应用放在同一运行目录结构中。
 
 ```powershell
 .\tools\build.ps1 -Deploy
@@ -37,9 +43,49 @@
 
 脚本通过 vswhere 寻找 Visual Studio 开发环境。Qt 默认路径为 D 盘的 Qt 6.8.3 MSVC 2022 x64，可用 -Qt 指定。-Jobs 设置并行编译任务数。-UseAvFft 对应 AURALIS_FFTW=OFF，切换至 FFmpeg RDFT 实现，不影响其他组件的授权要求。默认交付和本次测量均使用 FFTW。
 
--Inspect 对应 AURALIS_QA=ON，可编译开发检查入口、测量程序、DSD 夹具和自制 VST3 / CLAP 测试组件。检查模式使用单独的数据目录，也接受 AURALIS_DATA_DIR 指定的绝对路径。默认 Release 排除这些入口和测试组件，嵌入 QML、SVG 图标、着色器、双语用户手册和三份精度记录。运行目录附带[精度测量源码](../tests/Accuracy.cpp)、[DSD 检查源码](../tests/DsdChecks.cpp)与两份 ONNX 图适配脚本。
+-Inspect 对应 AURALIS_QA=ON，可编译开发检查入口、测量程序、DSD 夹具和自制 VST3 / CLAP 测试组件。检查模式使用单独的数据目录，也接受 AURALIS_DATA_DIR 指定的绝对路径。默认 Release 排除这些入口和测试组件，嵌入 QML、SVG 图标、着色器、双语用户手册和三份精度记录。运行目录附带[精度测量源码](../tests/Accuracy.cpp)、[DSD 检查源码](../tests/DsdChecks.cpp)与三份 ONNX 图适配脚本。
 
-## 基础功能的短样本记录
+## 1.2.0 计算方法与运行约束
+
+### 时间轴与功率口径
+
+自动对齐先降采样至不超过 12 kHz，在共享瞬态附近做去均值的有符号归一化互相关。峰值比较同时使用极性无关的幅度以及和次峰的差。长录音或初始模板模糊时，在参考点两侧寻找短时匹配，预估采样时钟误差后将 A 模板重采样到预计的 B 网格。这样可以跟踪超过首轮搜索跨度的累计漂移。
+
+精细定位在共同采样率下对互谱的连续相关函数求导，以牛顿步长估计分数采样。用导数能量的时间重心降低瞬态偏斜。锚点采用两两斜率中值、稳健离群剔除和加权最小二乘拟合。线性斜率的形式标准误仅描述当前锚点的拟合散布。非线性通过有效锚点做分段 Hermite 插值，端点外逐步回到整体斜率。先检查实际应用的模式和覆盖时间，再解释残差。
+
+TimeMap 以秒保存。解码后使用 96 抽头 Blackman-Harris 窗 sinc、1,024 个相位并在相邻相位之间插值。整数偏移可直接取样。AlignedPair 在共同采样率上输出已匹配增益和极性的双路信号与 A−B。试听、离线测量、PCM 请求和浮点 WAV 导出使用相同的符号与映射。对比最高 192 kHz，时钟手动调整范围 ±5,000 ppm。
+
+对比 FFT 支持 1,024–32,768 点，默认 4,096 点，周期 Hann 窗步长为四分之一窗。按时间补齐覆盖首尾的窗，平方窗叠加恒为 3/2，按实际帧数和等效噪声带宽积分。直接对差分波形变换以保留较低的残差。幅值响应为 S_AB / S_AA，相位取 S_AB 辐角，平方相干度为 |S_AB|² / (S_AA S_BB)。参考能量低于峰值功率的 10⁻¹⁰ 或相干度不高于 0.25 时不显示传递相位。相邻频点均有效时给出局部群延迟。三分之一倍频程以 1 kHz 为基准，按频点中心归属一次，resolved 指示至少三个频点且频带未截断。分段时间线最多 4,096 行。
+
+Bark 掩蔽分析独立计算每耳临界带能量、听阈、扩散和 50 ms 后掩蔽。GstPEAQ Basic 与 Advanced 分别提取 11 个和 5 个 MOV。通过 libswresample 的 SoXR 后端同步转换参考与被测的四个通道到 48 kHz。单独的 [GstPEAQ 移植说明](../third_party/gstpeaq/PORT.md) 记录接口、授权和符合性限制。
+
+### 声学与 EQ
+
+ESS 激励为 48 kHz、20 Hz 至 20 kHz 指数扫频。两段 650 Hz 至 7.8 kHz 同步信号的间距给出时钟比例。消除斜率后进行正则反卷积，保留 50 ms 前置时间。动态范围不足、严重时钟差、同步失败或削波时中止。直接采集使用 WASAPI 共享模式，锁定选定的端点，音量与激励峰值相加。原始脉冲可另存浮点 WAV。
+
+对静态尾段估计背景并截断噪声区，逆向累加声能，按 EDT、T20、T30 的实际覆盖区间拟合。每段至少 16 点，范围超出拟合下限至少 10 dB，端点允许 0.7 dB 偏差。EDT 最低 R² 为 0.80，T20 / T30 为 0.90。输出所有可得的拟合诊断。倍频程计算使用级联高低通。瀑布图为移动左边界、远端余弦渐消的频谱切片。
+
+相位以实倒谱构造的最小相位为基准。可选麦克风文件只修正带内幅度。频响与目标按对数频率采样、平滑和中位数归一化。逐段加入数字钟形滤波器，再以坐标搜索缩小平方误差。应用校正保留总旁路，正增益时按预测的组合增益和 1 dB 额外余量设置前级。矩形房间预测与实测峰分开报告。
+
+### 插件与资源
+
+插件使用独立本机进程。VST3 延迟变化与 CLAP latency、restart 通知会触发状态更新。失效时保留同长度的干路历史，在工作线程恢复最后捕获的状态和最新控制参数，预热后用约 10 ms 淡入。30 秒内至多尝试一次，每实例最多三次恢复。离线运行中途变更延迟将停止渲染。节点分析每次只解码一次，按累计外部插件延迟映射到原时间轴。
+
+多分辨率卷积与半带抽取由 Highway 在运行时选择向量路径。整轨分析缓存使用格式 8，CQT / Morlet 使用格式 3。空间统计对完整帧流累计协方差，频带分析跨解码块缓存完整窗。原始输入最多保留 24 个通道。立体声比较、DSP 主总线和一阶 AmbiX 的限制各自独立。
+
+AI 请求进入有序队列，同等优先级按提交次序运行。一次一个模型任务，最近十次有独立票据。切换任务释放无关模型，闲置约 90 秒回收。CPU 使用 DirectML 分发版 ONNX Runtime 1.24.4 的 CPU 接口，GPU 宿主直接加载所选提供程序。CUDA 13 的 ONNX Runtime 1.32.0 与 DirectML 同名库分目录隔离。显存预算同时使用 CUDA arena 限额和 DXGI 采样，监测可能迟于瞬时分配。
+
+BS-RoFormer 的 ep317 量化图按 16 组处理时间注意力，动态时间维度支持 201、401 和 801 帧。GPU 混合 FP16 变体从已有量化权重展开，归一化和旋转角保留较高精度。以 44.1 kHz 输入分块，重叠范围 5%–75%，按总窗权归一化，包括尾块与多层重叠。分轨重组误差很小只说明重组一致性。模型本身的串音和伪影仍需单独评估。
+
+### 部署
+
+完整版 Release 目标依赖 AuralisVst、AuralisGpu、AuralisMcp、AuralisPeaq 和内置分析器。`tools/build.ps1 -Deploy` 保留已部署的 models 与可选 cuda，部署 Qt、MSVC、双语手册、SDK、MCP 客户端和可重建的 GstPEAQ 源码。SDK 可以用单独的 CMake 工程构建，示例清单会生成独立 ID。
+
+Lite 先按 [Lite 构建指南](Lite.md) 准备独立的音频 DLL，用 `tools/build.ps1 -Lite -Deploy` 部署到 `AuralisLite`，再用 `python tools/package.py --lite` 生成一个以 `AuralisLite/` 为根目录的 ZIP。两版各自独立的构建目录避免复用错误的 QML 资源和运行库。Lite 在 Windows 下使用独立的应用名和默认数据目录。
+
+在源码根目录执行 `python tools/package.py`，脚本用 Python 3.10 或更新版本将主目录和可选的 cuda 子目录分别打成同版 ZIP。两个包都以 Auralis/ 为根目录，文件不重叠。扩展目录需要微软的 ONNX Runtime GPU Windows x64 CUDA 13 发行文件、cuDNN 9 Windows x64 组件及各自许可，再由 tools/deploy-cuda.ps1 从 CUDA Toolkit 13.4 复制指定运行时组件。cuda 目录的库不能放到主程序旁边。NVIDIA 驱动需安装在操作系统中。详情见 [1.2.0 测量记录](Validation-1.2.md)。
+
+## 既有版本的短样本记录
 
 以下数据来自开发机分阶段的功能验证。样本由本地信号发生器、人工构造的 PCM 或测试元数据生成。时间值只描述该输入和当时的配置。
 
@@ -83,7 +129,9 @@ DoP 要求显式选择双声道独占 WASAPI 整数设备，按 0x05 / 0xFA 标�
 - 自制 VST3 增益效果和两个分别报告 37 帧延迟的 CLAP 效果串联，累计 74 帧。检查了 5.1 处理、其他通道的对齐、24 000 帧渲染的头尾、8 字节插件状态、参数自动化与异常停止单一槽位后的旁路。
 - 使用一个 Float32 音频主总线，最多 8 声道。当前不托管厂商图形界面、乐器和复杂多总线插件。PDC 依赖插件正确申报延迟。保存工程限制为 64 MiB。
 
-## 1.1.0 本地 AI
+## 1.1.0 本地 AI 历史基准
+
+以下记录保留原始输入、旧版执行路径和当时的性能数据。1.2.0 的上下文、显存管理和后端策略见上文。
 
 模型由 ONNX Runtime 1.24.4 和 DirectML 1.15.4 或 CPU 执行。推理和索引查询共用专用后台工作队列，随任务切换释放无关会话，空闲约 90 秒后释放模型。音符和音高输出保留不可变的数据引用，由后台写入临时文件后提交。特征保存在 ai.sqlite3，CLAP 和 MERT 表独立。每次只返回最高的 200 个匹配。应用不会把音频发送到推理服务。
 
@@ -93,7 +141,7 @@ DoP 要求显式选择双声道独占 WASAPI 整数设备，按 0x05 / 0xFA 标�
 | 音乐相似度 | MERT-v1-95M，24 kHz，1 至 3 段各 5 秒。归一化后将 12 层分三组聚合为 2 304 维向量 | RTX 5080 Laptop，建立三项索引并检索约 1.21 秒。同信号幅度缩至 0.33 倍的副本排首位，相似度 0.999999。对照朗读 0.615899。清除此索引后库内三项均保留 |
 | 声音标签 | 用 CLAP 比较声音、乐器、风格与情绪的候选文本。非音乐首选时隐藏其他组 | 合成朗读首选为 Speech。余弦相似度用于排序，不能作为识别概率 |
 | HTDemucs | 原图的 STFT 与逆变换移入 C++，FFTW 4096 点 Hann，步长 1024。为避免设备算子融合的数值异常，此模型关闭 DirectML 图融合，并检查张量与输出幅值 | 实际 MP3 的 9.12 秒四轨选区，经 CPU 回退导出 402 192 帧，重组最大差 1.19209 × 10⁻⁷。调整 DirectML 路径后，另取 12.5 秒双轨选区，在 RTX 5080 Laptop 上约 1.409 秒，551 250 帧，重组差 5.78584 × 10⁻⁸，进程私有内存峰值约 2 327 MiB |
-| BS-RoFormer | ep317 量化权重，FFTW 2048 点 Hann，步长 441，每块 8 秒。时间注意力按独立频带拆成 16 组，保留 801 帧上下文，使用 CPU | 朗读 299 820 帧，约 16.192 秒，私有内存峰值约 7 072 MiB，重组差 4.65661 × 10⁻¹⁰。首次加载前要求至少 8 GiB 可用内存 |
+| BS-RoFormer | ep317 量化权重，FFTW 2048 点 Hann，步长 441，每块 8 秒。时间注意力按独立频带拆成 16 组，保留 801 帧上下文，使用 CPU | 朗读 299 820 帧，约 16.192 秒，私有内存峰值约 7 072 MiB，重组差 4.65661 × 10⁻¹⁰。当时的固定内存门槛已在 1.2.0 移除 |
 | Basic Pitch | 22.05 kHz，每次读取 43 844 帧，步长 256，每端去掉 15 个时间步，按 142 步前进。4096 点 Hann 补零至 16 384 点细化局部峰值 | 合成失谐信号 442.4 Hz 估计为 442.399 Hz。合成双音选区产生两个跨边界重叠事件，最大起始差 17.8 ms。独立解析 MIDI 后与 CSV 的最大时间差 0.215 ms |
 | RMVPE | 16 kHz 单声道，CNN 可用 DirectML，双向 GRU 用 CPU。360 个音高格，在峰值左右各取 4 格加权 | 8 秒、含静音的 442.4 Hz 谐波信号，共 800 帧，682 帧有声，首尾静音正确，中位数 442.118 Hz，约 1.781 秒。新增的后台 CSV 保存检查覆盖切回先前搜索结果时的 250 帧写入 |
 | Whisper | 多语种 base，CPU INT8，16 kHz Slaney Mel 80 × 3000，带解码缓存，20 ms 时间戳，自动或十种手动语言 | 6.799 秒三句合成英文语音转录约 1.054 秒。核对分句，修改首句和起点，导出 LRC、SRT、VTT、TXT 并在播放器读取三行。未评估复杂歌声转录准确率 |
@@ -106,7 +154,7 @@ DoP 要求显式选择双声道独占 WASAPI 整数设备，按 0x05 / 0xFA 标�
 
 未进行长时间压力测试、真实 ASIO 声卡与独占 DAC 回读、实体 SACD 专辑兼容矩阵、麦克风校准、硬件热插拔、公网电台或商业插件兼容矩阵试验。人工合成测试只验证对应软件路径。分析指标、音乐特征、疑似来源和设备延迟应按用户手册中的口径解读。
 
-## 本机发行目录
+## 既有版本的发行目录记录
 
 发行配置为 x64 Release、AURALIS_FFTW=ON、AURALIS_QA=OFF。启动检查通过 AURALIS_DATA_DIR 指定空数据目录，将进程 PATH 限制为 Windows 与 System32。运行期间共加载 52 个发行目录内模块，所检查的 Qt、SQLite 和主要音频模块均来自该目录。程序创建 library.sqlite3 和参考信号分析缓存，窗口正常响应，关闭时日志记录 Session closed。截图为正式窗口的客户区，使用合成参考，默认不自动发声。
 

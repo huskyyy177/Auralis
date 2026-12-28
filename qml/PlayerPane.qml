@@ -72,7 +72,7 @@ Item {
                     }
                     Item {Layout.fillWidth:true}
                     Btn {visible:player.track.type==="file" && (player.tab!==0 || !!App.lyrics.length);glyph:"file-text";text:player.width>((Ui.en?410:385)+(player.tab===2?70:player.tab===0?35:0))*Ui.scale?Ui.t("导入歌词","Import lyrics"):"";tip:Ui.t("导入歌词","Import lyrics");onClicked:{player.tab=0;Ui.shell.openLyrics(player.track)}}
-                    Btn {visible:player.track.type==="file" && player.tab===0;glyph:"languages";tip:Ui.t("AI 转录字幕","Transcribe with Whisper");flat:true;onClicked:Ui.shell.openAi(player.track,5)}
+                    /*@full*/Btn {visible:player.track.type==="file" && player.tab===0;glyph:"languages";tip:Ui.t("AI 转录字幕","Transcribe with Whisper");flat:true;onClicked:Ui.shell.openAi(player.track,5)}/*@end*/
                     Btn {visible:player.tab===2;glyph:"bookmark-plus";text:player.width>490*Ui.scale?Ui.t("添加","Add"):"";tip:Ui.t("添加标记","Add marker");onClicked:Ui.shell.openDialog("marker")}
                 }
                 Line {Layout.fillWidth:true}

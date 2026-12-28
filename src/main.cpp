@@ -1,5 +1,9 @@
 #include "Plot.h"
+#ifndef AURALIS_LITE
 #include "LocalAI.h"
+#include "Control.h"
+#endif
+#include "Maintenance.h"
 #include "AsioPort.h"
 #include "SystemControls.h"
 #include <QtGui/QGuiApplication>
@@ -82,28 +86,47 @@ public:
 }
 int main(int argc,char **argv) {
     using namespace audio;
+#ifdef AURALIS_LITE
+    QCoreApplication::setApplicationName("Auralis Lite");
+#else
     QCoreApplication::setApplicationName("Auralis");
+#endif
     QCoreApplication::setOrganizationName("Auralis");
-    QCoreApplication::setApplicationVersion("1.1.0");
+    QCoreApplication::setApplicationVersion("1.2.0");
     QGuiApplication::setHighDpiScaleFactorRoundingPolicy(Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
     if(qEnvironmentVariableIsEmpty("QSG_RHI_BACKEND")) QQuickWindow::setGraphicsApi(QSGRendererInterface::Direct3D11);
     QQuickStyle::setStyle("Basic");
     QGuiApplication gui(argc,argv);
     gui.setWindowIcon(QIcon(":/assets/brand.png"));
     auto args=gui.arguments().mid(1);
+#ifdef AURALIS_LITE
+    constexpr bool independent=false;
+#else
+    const bool independent=args.size()==2 && args.first()=="--mcp-private" && !QUuid(args.last()).isNull();
+#endif
     QString data=QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
     bool inspect=false;
     QUrl qmlRoot("qrc:/qml/");
 #ifdef AURALIS_QA
     inspect=args.contains("--inspect");
-    if(inspect || args.contains("--verify") || args.contains("--accuracy")) data=QDir::current().absoluteFilePath(".build/inspection");
+    if(inspect || args.contains("--verify") || args.contains("--accuracy") || args.contains("--lab")) data=QDir::current().absoluteFilePath(".build/inspection");
+#ifndef AURALIS_LITE
     if(inspect) qmlRoot=QUrl::fromLocalFile(QDir::current().absoluteFilePath("qml")+"/");
+#endif
 #endif
     const QString overrideDir=qEnvironmentVariable("AURALIS_DATA_DIR");
     if(!overrideDir.isEmpty() && QDir::isAbsolutePath(overrideDir)
        && !args.contains("--verify") && !args.contains("--accuracy"))
         data=QDir::cleanPath(overrideDir);
+#ifndef AURALIS_LITE
+    if(independent)data+="/MCP Standalone";
+#endif
     if(!QDir().mkpath(data))return 3;
+    Maintenance::installCrashHandler(data);
+#ifndef AURALIS_LITE
+    QLockFile privateLock(data+"/engine.lock");
+    if(independent && !privateLock.tryLock(0))return 4;
+#endif
     try {
         auto log=spdlog::rotating_logger_mt("auralis",(data+"/auralis.log").toStdString(),2*1024*1024,2);
         spdlog::set_default_logger(log);spdlog::flush_on(spdlog::level::warn);
@@ -111,57 +134,89 @@ int main(int argc,char **argv) {
     } catch(...) {}
     av_log_set_level(AV_LOG_ERROR);avformat_network_init();
     spdlog::info("Auralis {} | Qt {} | FFmpeg {} | {} logical processors",gui.applicationVersion().toStdString(),qVersion(),av_version_info(),QThread::idealThreadCount());
-#ifdef AURALIS_QA
+#if defined(AURALIS_QA) && !defined(AURALIS_LITE)
     if(args.contains("--verify")) return verifyCore(data);
+    if(args.contains("--lab")) return runLab(args.mid(args.indexOf("--lab")+1));
     if(args.contains("--accuracy")) return measureAccuracy(args.mid(args.indexOf("--accuracy")+1));
 #endif
     int exitCode=0;
     {
+        Maintenance maintenance(data,!independent && !inspect);
         Studio desk(data);
+        QObject::connect(&desk,&Studio::issueRecorded,&maintenance,&Maintenance::incident);
+        QObject::connect(&maintenance,&Maintenance::notifyUpdate,&desk,[&desk](QString tag){
+            desk.showMessage(desk.trText("发现新版本，请在「设置 → 关于」查看","Update available in Settings → About")+" · "+tag);
+        });
+#ifndef AURALIS_LITE
         LocalAI ai(*desk.library(),data);
         ai.setParent(&desk);
+        QObject::connect(&ai,&LocalAI::completed,&maintenance,[&](const Map &state){
+            if(str(state,"fallback").contains("GPU worker stopped") || str(state,"fallback").contains("timed out"))
+                maintenance.incident("GPU worker","Worker exit or timeout");
+        });
         QObject::connect(&ai,&LocalAI::exportFinished,&desk,&Studio::notifySaved);
-        Plot::studio=&desk;
-        WindowsKeys hotkeys(desk);gui.installNativeEventFilter(&hotkeys);
-        qmlRegisterType<Plot>("Auralis",1,0,"SignalPlot");
-        qmlRegisterUncreatableType<Catalog>("Auralis",1,0,"Catalog","Managed by Auralis");
-        qmlRegisterSingletonInstance("Auralis",1,0,"App",&desk);
-        qmlRegisterSingletonInstance("Auralis",1,0,"Ai",&ai);
-        qmlRegisterSingletonType(qmlRoot.resolved(QUrl("Design.qml")),"Auralis",1,0,"Ui");
-        QQmlApplicationEngine engine;
-        engine.addImageProvider("icon",new Icons());
-        engine.addImageProvider("cover",new Covers());
-        engine.load(qmlRoot.resolved(QUrl("Main.qml")));
-        if(engine.rootObjects().isEmpty()) return 2;
-        auto *win=qobject_cast<QQuickWindow*>(engine.rootObjects().first());
-        if(!win)return 3;
-        SystemControls controls(desk,reinterpret_cast<void*>(win->winId()));
-        EndpointMonitor monitor(reinterpret_cast<void*>(win->winId()));
-        AsioPort::setWindow(reinterpret_cast<void*>(win->winId()));
-        styleWindow(win,desk.prefs());
-        QObject::connect(&desk,&Studio::prefsChanged,&desk,[&,previous=desk.prefs()]() mutable {
-            auto settings=desk.prefs();
-            const bool restyle=previous.value("theme")!=settings.value("theme") || previous.value("highContrast")!=settings.value("highContrast");
-            previous=settings;
-            hotkeys.refresh();
-            if(!restyle)return;
-            for(auto *w:gui.topLevelWindows())if(qobject_cast<QQuickWindow*>(w))styleWindow(w,desk.prefs());
-        });
-        QObject::connect(&gui,&QGuiApplication::focusWindowChanged,&desk,[&desk](QWindow *w){
-            if(qobject_cast<QQuickWindow*>(w))styleWindow(w,desk.prefs());
-        });
-        QObject::connect(&gui,&QGuiApplication::aboutToQuit,&desk,&Studio::persist);
-        desk.ready();
-#ifdef AURALIS_QA
-        if(inspect) inspectUi(gui,desk,win,args);
+        Control control(desk,ai,independent?args.last():QString{});
+        if(independent) {
+            if(!control.enabled())return 5;
+            desk.setting("autoAnalyze",false);
+            desk.setting("autoplay",false);
+            desk.setting("watch",false);
+            desk.ready();
+            QObject::connect(&gui,&QGuiApplication::aboutToQuit,&desk,&Studio::persist);
+            exitCode=gui.exec();
+        } else
 #endif
-        if(!inspect && !args.isEmpty()) {
-            List paths;
-            for(auto &v:args) if(QFileInfo::exists(v)) paths.append(QFileInfo(v).absoluteFilePath());
-            if(!paths.isEmpty()) desk.openFiles(paths,4);
+        {
+            Plot::studio=&desk;
+            WindowsKeys hotkeys(desk);gui.installNativeEventFilter(&hotkeys);
+            qmlRegisterType<Plot>("Auralis",1,0,"SignalPlot");
+            qmlRegisterUncreatableType<Catalog>("Auralis",1,0,"Catalog","Managed by Auralis");
+            qmlRegisterSingletonInstance("Auralis",1,0,"App",&desk);
+#ifndef AURALIS_LITE
+            qmlRegisterSingletonInstance("Auralis",1,0,"Ai",&ai);
+            qmlRegisterSingletonInstance("Auralis",1,0,"Mcp",&control);
+#endif
+            qmlRegisterSingletonInstance("Auralis",1,0,"Maintenance",&maintenance);
+            qmlRegisterSingletonType(qmlRoot.resolved(QUrl("Design.qml")),"Auralis",1,0,"Ui");
+            QQmlApplicationEngine engine;
+            engine.addImageProvider("icon",new Icons());
+            engine.addImageProvider("cover",new Covers());
+            engine.load(qmlRoot.resolved(QUrl("Main.qml")));
+            if(engine.rootObjects().isEmpty()) return 2;
+            auto *win=qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+            if(!win)return 3;
+            SystemControls controls(desk,reinterpret_cast<void*>(win->winId()));
+            EndpointMonitor monitor(reinterpret_cast<void*>(win->winId()));
+            AsioPort::setWindow(reinterpret_cast<void*>(win->winId()));
+            styleWindow(win,desk.prefs());
+            QObject::connect(&desk,&Studio::prefsChanged,&desk,[&,previous=desk.prefs()]() mutable {
+                auto settings=desk.prefs();
+                const bool restyle=previous.value("theme")!=settings.value("theme") || previous.value("highContrast")!=settings.value("highContrast");
+                previous=settings;
+                hotkeys.refresh();
+                if(!restyle)return;
+                for(auto *w:gui.topLevelWindows())if(qobject_cast<QQuickWindow*>(w))styleWindow(w,desk.prefs());
+            });
+            QObject::connect(&gui,&QGuiApplication::focusWindowChanged,&desk,[&desk](QWindow *w){
+                if(qobject_cast<QQuickWindow*>(w))styleWindow(w,desk.prefs());
+            });
+            QObject::connect(&gui,&QGuiApplication::aboutToQuit,&desk,&Studio::persist);
+            desk.ready();
+#ifdef AURALIS_QA
+#ifndef AURALIS_LITE
+            if(inspect && args.contains("studioLab"))inspectSurfaces(gui,desk,control,maintenance,win);
+            else
+#endif
+            if(inspect)inspectUi(gui,desk,win,args);
+#endif
+            if(!inspect && !args.isEmpty()) {
+                List paths;
+                for(auto &v:args) if(QFileInfo::exists(v)) paths.append(QFileInfo(v).absoluteFilePath());
+                if(!paths.isEmpty()) desk.openFiles(paths,4);
+            }
+            exitCode=gui.exec();
+            gui.removeNativeEventFilter(&hotkeys);
         }
-        exitCode=gui.exec();
-        gui.removeNativeEventFilter(&hotkeys);
         desk.library()->cancelScan();
     }
     QThreadPool::globalInstance()->waitForDone();

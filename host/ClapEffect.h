@@ -24,9 +24,14 @@ class ClapEffect {
     const clap_plugin_state_t *state=nullptr;
     const clap_plugin_params_t *controls=nullptr;
     bool ready=false,active=false,playing=false;
-    std::atomic_bool callback=false,restart=false;
-    clap_host_t host{CLAP_VERSION,this,"Auralis","Auralis","","1.1",
-        [](const clap_host_t*,const char*)->const void*{return nullptr;},
+    std::atomic_bool callback=false,restart=false,latencyChanged=false;
+    clap_host_t host{CLAP_VERSION,this,"Auralis","Auralis","","1.2",
+        [](const clap_host_t*,const char *id)->const void*{
+            static const clap_host_latency_t latency{[](const clap_host_t *h){
+                static_cast<ClapEffect*>(h->host_data)->latencyChanged=true;
+            }};
+            return id && !std::strcmp(id,CLAP_EXT_LATENCY)?&latency:nullptr;
+        },
         [](const clap_host_t *h){static_cast<ClapEffect*>(h->host_data)->restart=true;},
         [](const clap_host_t*){},
         [](const clap_host_t *h){static_cast<ClapEffect*>(h->host_data)->callback=true;}};
@@ -147,7 +152,17 @@ public:
         return state->save(plugin,&out);
     }
     bool run(Channel &m,int n) {
-        if(n<=0 || n>blockSize || m.channels<2 || m.channels>maxChannels || restart)return false;
+        if(n<=0 || n>blockSize || m.channels<2 || m.channels>maxChannels)return false;
+        if(restart.exchange(false)) {
+            if(playing) {plugin->stop_processing(plugin);playing=false;}
+            if(active) {plugin->deactivate(plugin);active=false;}
+            const auto channels=m.channels;
+            if(!setIO(m) || channels!=m.channels || !plugin->activate(plugin,double(m.rate),1,blockSize))return false;
+            active=true;
+            playing=plugin->start_processing(plugin);
+            if(!playing)return false;
+            latencyChanged=true;
+        }
         used=0;
         for(uint32_t i=0;i<count;++i) {
             auto &v=params[i];double x=m.values[i];
@@ -171,7 +186,10 @@ public:
         clap_process_t p{};p.steady_time=clock;p.frames_count=n;p.audio_inputs=&in;p.audio_outputs=&out;
         p.audio_inputs_count=p.audio_outputs_count=1;p.in_events=&inputEvents;p.out_events=&outputEvents;
         clock+=n;
-        return plugin->process(plugin,&p)!=CLAP_PROCESS_ERROR;
+        const auto ok=plugin->process(plugin,&p)!=CLAP_PROCESS_ERROR;
+        if(latencyChanged.exchange(false) || used || !m.projectFrame)
+            if(auto latency=ext<clap_plugin_latency_t>(CLAP_EXT_LATENCY))m.latency=latency->get(plugin);
+        return ok;
     }
     ~ClapEffect(){
         if(playing)plugin->stop_processing(plugin);

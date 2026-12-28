@@ -1,7 +1,8 @@
 #define ORT_API_MANUAL_INIT
 #include <onnx/onnxruntime_cxx_api.h>
 #include <windows.h>
-#include <dxgi1_2.h>
+#include <dxgi1_4.h>
+#include "GpuSession.h"
 #include "Inference.h"
 #include "Transcriber.h"
 #include "Spectral.h"
@@ -9,7 +10,6 @@
 #include <numeric>
 #include <exception>
 #include <spdlog/spdlog.h>
-extern "C" OrtStatus* ORT_API_CALL OrtSessionOptionsAppendExecutionProvider_DML(OrtSessionOptions *options,int deviceId);
 namespace audio {
 namespace {
 constexpr int segment=343980,demucsRate=44100,audioRate=48000,dimension=512,clipSize=480000;
@@ -17,8 +17,9 @@ enum Network {Audio,Text,Separation,Pitch,Vocal,BiGRU,BandSplit,Mert,NetworkCoun
 const char *const fileNames[]={"clap-audio.onnx","clap-text.onnx","htdemucs-core.onnx","basic-pitch.onnx","rmvpe_cnn.onnx","rmvpe_gru.onnx","bs-roformer.onnx","mert.onnx"};
 [[noreturn]] void fail(const QString &message){throw std::runtime_error(message.toStdString());}
 struct Graphics {
-    int index=-1;
-    QString name;
+    int index=-1,nvidia=-1,dedicated=0,cudaDedicated=0;
+    QString name,cudaName;
+    bool cuda=false;
     Graphics(){
         IDXGIFactory1 *list=nullptr;
         if(FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&list))))return;
@@ -30,13 +31,48 @@ struct Graphics {
             if(SUCCEEDED(adapter->GetDesc1(&info)) && !(info.Flags&DXGI_ADAPTER_FLAG_SOFTWARE) &&
                 (index<0 || info.DedicatedVideoMemory>best)){
                 index=int(i);name=QString::fromWCharArray(info.Description);best=info.DedicatedVideoMemory;
+                dedicated=int(best/(1024*1024));
+            }
+            if(nvidia<0 && info.VendorId==0x10de && !(info.Flags&DXGI_ADAPTER_FLAG_SOFTWARE)) {
+                nvidia=int(i);cudaName=QString::fromWCharArray(info.Description);
+                cudaDedicated=int(info.DedicatedVideoMemory/(1024*1024));
             }
             adapter->Release();
         }
         list->Release();
+        auto dir=QCoreApplication::applicationDirPath()+"/cuda/";
+#ifdef AURALIS_QA
+        if(!QFileInfo::exists(dir+"onnxruntime.dll"))dir=QDir::current().absoluteFilePath("Auralis/cuda/");
+#endif
+        cuda=nvidia>=0 && QFileInfo::exists(dir+"onnxruntime_providers_cuda.dll") && QFileInfo::exists(dir+"onnxruntime.dll");
+        if(cuda) {
+            HMODULE driver=LoadLibraryExW(L"nvcuda.dll",nullptr,LOAD_LIBRARY_SEARCH_SYSTEM32);
+            using Version=int (WINAPI *)(int*);
+            auto version=driver?reinterpret_cast<Version>(GetProcAddress(driver,"cuDriverGetVersion")):nullptr;
+            int value=0;cuda=version && version(&value)==0 && value>=13000;
+            if(driver)FreeLibrary(driver);
+        }
     }
 };
 Graphics graphics(){static Graphics gpu;return gpu;}
+int freeRam() {
+    MEMORYSTATUSEX m{};m.dwLength=sizeof(m);
+    return GlobalMemoryStatusEx(&m)?int(std::min(m.ullAvailPhys,m.ullAvailPageFile)/(1024*1024)):4096;
+}
+bool variableContext() {
+    static const bool flexible=[]{
+        QFile f(Inference::model(fileNames[BandSplit]));
+        return f.open(QIODevice::ReadOnly) && f.seek(std::max<qint64>(0,f.size()-4096)) && f.readAll().contains("auralis.context");
+    }();
+    return flexible;
+}
+QString fp16Name(int net) {
+    auto name=QString::fromLatin1(fileNames[net]);
+    return name.left(name.size()-5)+".fp16.onnx";
+}
+int autoBudget(int dedicated) {
+    return dedicated>=1024?std::clamp(int(dedicated*.72),768,24576):2048;
+}
 Ort::Env &environment(){
     static auto init=[](){
         Ort::InitApi();
@@ -163,6 +199,8 @@ public:
 QString Inference::model(const QString &name) {
     QString base=QCoreApplication::applicationDirPath()+"/models/";
 #ifdef AURALIS_QA
+    const auto candidate=QDir::current().absoluteFilePath(".build/models/"+name);
+    if(QFileInfo::exists(candidate))return candidate;
     if(!QFileInfo::exists(base+name))base=QDir::current().absoluteFilePath("Auralis/models/");
 #endif
     return base+name;
@@ -170,7 +208,10 @@ QString Inference::model(const QString &name) {
 Map Inference::availability() {
     auto present=[](QString file){return QFileInfo(model(file)).isFile();};
     auto gpu=graphics();
-    return {{"mert",present(fileNames[Mert])},{"speech",present("whisper-encoder.onnx") && present("whisper-decoder.onnx") && present("whisper-tokenizer.json") && present("whisper-config.json")},
+    QStringList half;
+    for(int i=0;i<NetworkCount;++i)if(present(fp16Name(i)))half.append(fileNames[i]);
+    return {{"cuda",gpu.cuda},{"cudaGpu",gpu.cudaName},{"vramMiB",gpu.cuda?gpu.cudaDedicated:gpu.dedicated},
+            {"autoBudgetMiB",autoBudget(gpu.cuda?gpu.cudaDedicated:gpu.dedicated)},{"fp16",half},{"variableContext",variableContext()},{"mert",present(fileNames[Mert])},{"speech",present("whisper-encoder.onnx") && present("whisper-decoder.onnx") && present("whisper-tokenizer.json") && present("whisper-config.json")},
             {"gpu",gpu.name},{"search",present(fileNames[Audio]) && present(fileNames[Text]) && present("tokenizer.json")},
             {"voice",present(fileNames[Vocal]) && present(fileNames[BiGRU])},{"roformer",present(fileNames[BandSplit])},
             {"separation",present(fileNames[Separation])},{"notes",present(fileNames[Pitch])}};
@@ -178,7 +219,13 @@ Map Inference::availability() {
 struct Inference::Private {
     int preference;
     std::array<std::unique_ptr<Ort::Session>,NetworkCount> sessions;
-    std::array<bool,NetworkCount> gpu{},failed{};
+    std::array<bool,NetworkCount> failed{};
+    std::unique_ptr<GpuSession> device;
+    Network active=NetworkCount;
+    JobPtr current;
+    bool useCuda=false,half=false,acceleratorAllowed=true;
+    int budget=0,steps=801,overlap=25,peakMiB=0,chunks=0;
+    QString precision="auto",executedPrecision;
     std::unique_ptr<Transcriber> transcriber;
     std::unique_ptr<Features> features;
     std::unique_ptr<Roberta> tokenizer;
@@ -190,34 +237,111 @@ struct Inference::Private {
         environment();
         memory=Ort::MemoryInfo::CreateCpu(OrtArenaAllocator,OrtMemTypeDefault);
     }
-    void load(Network net,bool accelerated) {
+    bool canUseGpu(Network net) const {
+        if(preference==1 || !acceleratorAllowed || failed[net])return false;
+        if(net==BiGRU)return false;
+        if(preference==0 && (net==Pitch || net==Text))return false;
+        if(net==Text && useCuda)return false; // The text encoder uses CPU integer kernels.
+        return useCuda || graphicsInfo.index>=0;
+    }
+    void configure(const Map &options,const JobPtr &job,bool bandSplit) {
+        current=job;
+        const auto requested=str(options,"precision","auto");
+        const auto wantsCuda=(preference==0 || preference==3) && graphicsInfo.cuda;
+        const int dedicated=wantsCuda?graphicsInfo.cudaDedicated:graphicsInfo.dedicated;
+        int mib=integer(options,"vramMiB");
+        if(mib<=0)mib=autoBudget(dedicated);
+        if(dedicated>=1024)mib=std::min(mib,int(dedicated*.93));
+        int seconds=integer(options,"chunkSeconds",0);
+        const bool automatic=seconds!=2 && seconds!=4 && seconds!=8;
+        if(automatic || !variableContext())seconds=8;
+        const int ram=freeRam();
+        auto gpuCost=[](int s){return 1152+320*s+24*s*s;};
+        auto cpuCost=[](int s){return 512+350*s+16*s*s;};
+        int previous=steps;
+        acceleratorAllowed=preference!=1 && (wantsCuda || graphicsInfo.index>=0) && mib>=512;
+        if(preference==3 && !wantsCuda) {
+            acceleratorAllowed=false;fallback="CUDA 13 / NVIDIA driver unavailable";
+        } else if(preference!=1 && mib<512)fallback="GPU budget under 512 MiB";
+        if(bandSplit) {
+            if(automatic && variableContext()) {
+                while(seconds>2 && (acceleratorAllowed?gpuCost(seconds)>mib:cpuCost(seconds)>ram))seconds/=2;
+            }
+            if(acceleratorAllowed && gpuCost(seconds)>mib) {
+                fallback="Insufficient GPU budget for this context";acceleratorAllowed=false;
+            }
+            if(acceleratorAllowed && requested=="fp32" && !wantsCuda) {
+                fallback="Dynamic INT8 graph uses the CPU for FP32 activations";acceleratorAllowed=false;
+            }
+            if(!acceleratorAllowed && cpuCost(seconds)>ram) {
+                if(variableContext())while(seconds>2 && cpuCost(seconds)>ram)seconds/=2;
+                if(cpuCost(seconds)>ram)fail(QString("BS-RoFormer · %1 MiB available, estimated need %2 MiB").arg(ram).arg(cpuCost(seconds)));
+            }
+        }
+        overlap=std::clamp(integer(options,"overlapPercent",25),5,75);
+        steps=seconds*100+1;
+        if(!acceleratorAllowed || requested!=precision || wantsCuda!=useCuda || budget!=mib || steps!=previous) {
+            device.reset();active=NetworkCount;
+        }
+        if(steps!=previous)sessions[BandSplit].reset();
+        precision=requested;useCuda=wantsCuda;budget=mib;peakMiB=chunks=0;
+        executedPrecision.clear();failed.fill(false);
+    }
+    void loadCpu(Network net) {
         Ort::SessionOptions opts;
-        opts.SetGraphOptimizationLevel(accelerated ? (net==Separation ? ORT_ENABLE_BASIC : ORT_ENABLE_ALL) : ORT_ENABLE_EXTENDED);
-        opts.SetExecutionMode(ExecutionMode::ORT_SEQUENTIAL);
+        opts.SetGraphOptimizationLevel(ORT_ENABLE_EXTENDED);
+        opts.SetExecutionMode(ORT_SEQUENTIAL);
         opts.SetIntraOpNumThreads(std::clamp(QThread::idealThreadCount()/3,2,8));
         opts.SetInterOpNumThreads(1);
         opts.AddConfigEntry("session.intra_op.allow_spinning","0");
         opts.AddFreeDimensionOverrideByName("batch",1);
         if(net==BandSplit) {
-            // Bounded attention bands use large temporary buffers. Allow the
-            // OS to reclaim them between jobs instead of growing the CPU arena.
+            opts.AddFreeDimensionOverrideByName("frames",steps);
             opts.DisableCpuMemArena();opts.DisableMemPattern();
         }
         if(net==Mert)opts.AddFreeDimensionOverrideByName("samples",120000);
         if(net==Vocal)opts.AddFreeDimensionOverrideByName("samples",122880);
         if(net==Pitch)opts.AddFreeDimensionOverrideByName("unk__749",1);
-        if(net==Text && accelerated)opts.AddFreeDimensionOverrideByName("seq",77);
-        if(accelerated) {
-            opts.DisableMemPattern();
-            // DirectML operator fusion across the split/gated units in HTDemucs
-            // can corrupt both decoders. Keep the original graph on this EP.
-            if(net==Separation)opts.AddConfigEntry("ep.dml.disable_graph_fusion","1");
-            Ort::ThrowOnError(OrtSessionOptionsAppendExecutionProvider_DML(opts,graphicsInfo.index));
-        }
         auto path=QDir::toNativeSeparators(Inference::model(fileNames[net])).toStdWString();
         sessions[net]=std::make_unique<Ort::Session>(environment(),path.c_str(),opts);
-        gpu[net]=accelerated;
     }
+    void fallbackCpu(Network net,const std::exception &error) {
+        if(current && current->stop())fail("Cancelled");
+        fallback=(useCuda?"CUDA · ":"DirectML · ")+QString::fromUtf8(error.what()).left(800);
+        spdlog::warn("GPU fallback: {}",fallback.toStdString());
+        device.reset();active=NetworkCount;failed[net]=true;
+        if(net==BandSplit && freeRam()<512+350*((steps-1)/100)+16*((steps-1)/100)*((steps-1)/100))
+            fail(fallback+" · CPU fallback exceeds available RAM");
+    }
+    std::vector<Ort::Value> evaluate(Network net,bool accelerated,const char *const *keys,Ort::Value *in,
+                                     int count,const char *const *out,int total) {
+        if(current && current->stop())fail("Cancelled");
+        if(accelerated) {
+            if(!device || active!=net) {
+                device.reset();active=NetworkCount;
+                sessions[net].reset();
+                const auto alternate=Inference::model(fp16Name(net));
+                half=precision!="fp32" && QFileInfo::exists(alternate);
+                if(precision=="fp16" && !half)fallback="FP16 variant unavailable, using supplied model";
+                const auto path=half?alternate:Inference::model(fileNames[net]);
+                device=std::make_unique<GpuSession>(useCuda,path,useCuda?graphicsInfo.nvidia:graphicsInfo.index,budget,steps,current);
+                active=net;
+            }
+            auto results=device->run(keys,in,count,out,total,current);
+            peakMiB=std::max(peakMiB,device->peakMiB());
+            executedPrecision=half?"FP16 mixed":net==BandSplit?"UINT8 / FP32":"FP32 I/O";
+            backend=(useCuda?"CUDA · "+graphicsInfo.cudaName:"DirectML · "+graphicsInfo.name);
+            if(half)backend+=" · FP16";
+            return results;
+        }
+        if(!sessions[net])loadCpu(net);
+        if(net!=BiGRU) {
+            backend="CPU";executedPrecision=net==BandSplit?"UINT8 / FP32":"FP32 I/O";
+            if(precision=="fp16" && fallback.isEmpty())fallback="FP16 GPU model unavailable on CPU";
+        }
+        return sessions[net]->Run(Ort::RunOptions{nullptr},keys,in,count,out,total);
+    }
+
     std::unique_ptr<Fourier> demucsFft;
     template<class T> Ort::Value tensor(T *data,size_t n,std::initializer_list<int64_t> dims) {
         return Ort::Value::CreateTensor<T>(memory,data,n,dims.begin(),dims.size());
@@ -247,7 +371,7 @@ struct Inference::Private {
         const char *keys[]={"input","/model/Cast_3_output_0"};
         const char *outNames[]={"/model/Add_3_output_0","/model/Add_5_output_0"};
         Ort::Value inputs[]={std::move(input),std::move(spectra)};
-        bool accelerated=preference!=1 && graphicsInfo.index>=0 && !failed[Separation];
+        bool accelerated=canUseGpu(Separation);
         Samples predicted(8*segment);
         auto check=[](const char *branch,const float *a,size_t count,double limit) {
             double peak=0.,power=0.;
@@ -266,8 +390,7 @@ struct Inference::Private {
         check("input",time.data(),time.size(),8.);
         check("spectrum",spectrum.data(),spectrum.size(),4.);
         for(;;)try {
-            if(!sessions[Separation])load(Separation,accelerated);
-            auto outputs=sessions[Separation]->Run(Ort::RunOptions{nullptr},keys,inputs,2,outNames,2);
+            auto outputs=evaluate(Separation,accelerated,keys,inputs,2,outNames,2);
             if(outputs.size()!=2 || outputs[0].GetTensorTypeAndShapeInfo().GetElementCount()!=16*plane ||
                 outputs[1].GetTensorTypeAndShapeInfo().GetElementCount()!=8*segment)fail("HTDemucs · tensor shape");
             const auto *z=outputs[0].GetTensorData<float>();
@@ -289,42 +412,38 @@ struct Inference::Private {
                     predicted[c*segment+first+j]+=block[j]*(64.f/1.5f)*window[j];
             }
             check("synthesis",predicted.data(),predicted.size(),4.);
-            backend=gpu[Separation]?QStringLiteral("DirectML · ")+graphicsInfo.name:QStringLiteral("CPU");
             break;
         } catch(const std::exception &e) {
             if(!accelerated)throw;
-            fallback=QString::fromUtf8(e.what()).left(800);
-            spdlog::warn("DirectML separation fallback: {}",fallback.toStdString());
-            sessions[Separation].reset();accelerated=false;failed[Separation]=true;
+            fallbackCpu(Separation,e);accelerated=false;
         }
         return predicted;
     }
     Samples voice(Samples &wave) {
-        bool accelerate=preference!=1 && graphicsInfo.index>=0 && !failed[Vocal];
+        bool accelerate=canUseGpu(Vocal);
         for(;;)try {
-            if(!sessions[Vocal])load(Vocal,accelerate);
-            if(!sessions[BiGRU])load(BiGRU,false);
             const char *audio="audio",*features="feat",*out="salience";
             auto input=tensor(wave.data(),wave.size(),{1,int64_t(wave.size())});
-            auto a=sessions[Vocal]->Run(Ort::RunOptions{nullptr},&audio,&input,1,&features,1);
+            auto a=evaluate(Vocal,accelerate,&audio,&input,1,&features,1);
             if(a.size()!=1 || !a[0].IsTensor())fail("RMVPE · features");
-            auto b=sessions[BiGRU]->Run(Ort::RunOptions{nullptr},&features,a.data(),1,&out,1);
+            auto b=evaluate(BiGRU,false,&features,a.data(),1,&out,1);
             if(b.size()!=1 || !b[0].IsTensor())fail("RMVPE · salience");
             const auto n=b[0].GetTensorTypeAndShapeInfo().GetElementCount();
             if(n%360 || n/360<wave.size()/160 || n/360>wave.size()/160+32)fail("RMVPE · shape");
             const float *p=b[0].GetTensorData<float>();
             if(!std::all_of(p,p+n,[](float v){return v>=0 && v<=1.00001f;}))fail("RMVPE · invalid prediction");
-            backend=gpu[Vocal]?QStringLiteral("DirectML + CPU · ")+graphicsInfo.name:QStringLiteral("CPU");
+            if(accelerate)backend+=" + CPU";
             return Samples(p,p+n);
         } catch(const std::exception &e) {
             if(!accelerate)throw;
-            fallback=QString::fromUtf8(e.what()).left(800);sessions[Vocal].reset();accelerate=false;failed[Vocal]=true;
+            fallbackCpu(Vocal,e);accelerate=false;
         }
     }
 
     std::unique_ptr<Fourier> bandFft;
     Samples roformer(const Samples &pcm,int count,const JobPtr &job) {
-        constexpr int n=2048,bins=1025,hop=441,times=801,chunk=(times-1)*hop;
+        constexpr int n=2048,bins=1025,hop=441;
+        const int times=steps,chunk=(times-1)*hop;
         if(!bandFft)bandFft=std::make_unique<Fourier>(n);
         // Complex LR pairs, frequency-major within each 10 ms frame.
         const int pad=(chunk-count)/2;
@@ -369,13 +488,12 @@ struct Inference::Private {
     }
     PitchActivations pitch(Samples &data) {
         // This small network is CPU-friendly. Explicit DirectML remains selectable.
-        bool accelerate=preference==2 && graphicsInfo.index>=0 && !failed[Pitch];
+        bool accelerate=canUseGpu(Pitch);
         for(;;)try {
-            if(!sessions[Pitch])load(Pitch,accelerate);
             const char *in="serving_default_input_2:0";
             const char *out[]={"StatefulPartitionedCall:1","StatefulPartitionedCall:2","StatefulPartitionedCall:0"};
             auto input=tensor(data.data(),data.size(),{1,43844,1});
-            auto v=sessions[Pitch]->Run(Ort::RunOptions{nullptr},&in,&input,1,out,3);
+            auto v=evaluate(Pitch,accelerate,&in,&input,1,out,3);
             if(v.size()!=3)fail("Basic Pitch · outputs");
             PitchActivations p;
             Samples *to[]={&p.frames,&p.onsets,&p.contours};
@@ -388,30 +506,26 @@ struct Inference::Private {
                     fail("Basic Pitch · output range");
                 to[i]->assign(base,base+count);
             }
-            backend=gpu[Pitch]?QStringLiteral("DirectML · ")+graphicsInfo.name:QStringLiteral("CPU");
+
             return p;
         } catch(const std::exception &e) {
             if(!accelerate)throw;
-            fallback=QString::fromUtf8(e.what()).left(800);
-            sessions[Pitch].reset();accelerate=false;failed[Pitch]=true;
+            fallbackCpu(Pitch,e);accelerate=false;
         }
     }
     Samples run(Network net,const char *const *keys,Ort::Value *tensors,int count,const char *output,int size) {
-        bool accelerate=net!=BandSplit && preference!=1 && (net!=Text || preference==2) && graphicsInfo.index>=0 && !failed[net];
+        bool accelerate=canUseGpu(net);
         for(;;)try {
-            if(!sessions[net])load(net,accelerate);
-            auto v=sessions[net]->Run(Ort::RunOptions{nullptr},keys,tensors,count,&output,1);
+            auto v=evaluate(net,accelerate,keys,tensors,count,&output,1);
             if(v.size()!=1 || !v[0].IsTensor() || v[0].GetTensorTypeAndShapeInfo().GetElementCount()!=size)
                 fail(QString::fromLatin1(fileNames[net])+" · tensor shape");
             const auto *base=v[0].GetTensorData<float>();
             if(!std::all_of(base,base+size,[](float v){return std::isfinite(v);}))fail("ONNX · non-finite values");
-            backend=gpu[net]?QStringLiteral("DirectML · ")+graphicsInfo.name:QStringLiteral("CPU");
+
             return Samples(base,base+size);
         } catch(const std::exception &e) {
             if(!accelerate)throw;
-            fallback=QString::fromUtf8(e.what()).left(800);
-            spdlog::warn("DirectML fallback: {}",fallback.toStdString());
-            sessions[net].reset();accelerate=false;failed[net]=true;
+            fallbackCpu(net,e);accelerate=false;
         }
     }
 };
@@ -419,7 +533,11 @@ Inference::Inference(int preference):d(std::make_unique<Private>(preference)){}
 Inference::~Inference()=default;
 QString Inference::backend() const {return d->backend;}
 QString Inference::fallback() const {return d->fallback;}
-void Inference::prepare(const QString &operation,bool alternate) {
+Map Inference::resources() const {
+    return {{"vramBudgetMiB",d->budget},{"vramPeakMiB",d->peakMiB},{"precision",d->executedPrecision},
+            {"blocks",d->chunks},{"provider",d->backend.section(" · ",0,0)}};
+}
+void Inference::prepare(const QString &operation,bool alternate,const Map &options,const JobPtr &job) {
     d->fallback.clear();d->backend.clear();
     // Keep only the networks used together. The attention workspace for
     // separation need not coexist with a search indexer or an ASR decoder.
@@ -430,14 +548,19 @@ void Inference::prepare(const QString &operation,bool alternate) {
             (operation=="notes" && i==Pitch) ||
             (operation=="voice" && (i==Vocal || i==BiGRU)) ||
             (operation=="separate" && i==(alternate?BandSplit:Separation));
-        if(!keep)d->sessions[i].reset();
+        if(!keep) {
+            d->sessions[i].reset();
+            if(i==d->active){d->device.reset();d->active=NetworkCount;}
+        }
     }
     if(!cached){d->tokenizer.reset();d->features.reset();}
     if(operation!="speech")d->transcriber.reset();
+    // Estimate the new context from RAM available after releasing unrelated models.
+    d->configure(options,job,operation=="separate" && alternate);
 }
 Map Inference::speech(const Map &track,const Map &options,const JobPtr &job) {
     if(!d->transcriber)d->transcriber=std::make_unique<Transcriber>(environment());
-    d->backend="CPU · INT8";
+    d->backend="CPU · INT8";d->executedPrecision="INT8";
     return d->transcriber->transcribe(track,options,job);
 }
 VocalPtr Inference::voice(const Map &track,const Map &options,const JobPtr &job) {
@@ -614,15 +737,13 @@ public:
 // Overlap-add normalized stems directly to disk. Keep only one chunk and the
 // previous overlap in memory, including when the input is a whole album.
 Map Inference::separate(const Map &track,const QString &destination,bool four,bool roformer,double start,double length,const JobPtr &job) {
-    if(roformer) {
-        four=false;
-        MEMORYSTATUSEX memory{};memory.dwLength=sizeof(memory);
-        if(!d->sessions[BandSplit] && GlobalMemoryStatusEx(&memory) &&
-            std::min(memory.ullAvailPhys,memory.ullAvailPageFile)<8ULL*1024*1024*1024)
-            fail("BS-RoFormer · 需要 8 GiB 可用内存，请使用 HTDemucs / 8 GiB of free memory required. Try HTDemucs.");
-    }
-    const int chunk=roformer?352800:segment;
-    const int overlap=chunk/4,stride=chunk-overlap;
+    if(roformer)four=false;
+    const int chunk=roformer?441*(d->steps-1):segment;
+    const int overlap=qRound(chunk*(d->overlap*.01)),stride=chunk-overlap;
+    // Raised-cosine synthesis with a rolling weight sum. It also works when
+    // windows overlap in three or four layers, and for partial final blocks.
+    Samples fade(overlap),tailWeights(overlap),blend(overlap);
+    for(int i=0;i<overlap;++i)fade[i]=float(.5-.5*std::cos(pi*(i+.5)/overlap));
     const QString modelName=roformer?"BS-RoFormer":"HTDemucs";
     Reader reader;
     if(!reader.open(track,demucsRate,start,[job]{return job->stop();}))fail(reader.error());
@@ -699,13 +820,30 @@ Map Inference::separate(const Map &track,const QString &destination,bool four,bo
                 }
             }
         }
+        ++d->chunks;
+        for(int i=0;i<available;++i) {
+            float prev=i<carried?tailWeights[i]:0.f;
+            float weight=i<carried?fade[i]:1.f;
+            if(!last && i>=stride)weight*=fade[chunk-1-i];
+            const float norm=prev+weight;
+            if(i<carried)blend[i]=weight/std::max(1.e-20f,norm);
+            if(!last && i>=stride)tailWeights[i-stride]=norm;
+        }
         for(int j=0;j<count;++j) {
             auto *out=result.data()+j*2*chunk;
             auto *prev=tail.data()+j*2*overlap;
-            for(int i=0;i<carried;++i) {
-                float weight=float(.5-.5*std::cos(pi*(i+.5)/overlap));
-                for(int c=0;c<2;++c)out[2*i+c]=std::lerp(prev[2*i+c],out[2*i+c],weight);
-            }
+            for(int i=0;i<carried;++i)for(int c=0;c<2;++c)
+                out[2*i+c]=std::lerp(prev[2*i+c],out[2*i+c],blend[i]);
+        }
+        // Derive the complementary stem after blending to retain exact frame
+        // correspondence and minimize the reconstruction residual at seams.
+        for(int k=0;k<2*available;++k) {
+            if(four)result[4*chunk+k]=float(double(pcm[k])-result[k]-result[2*chunk+k]-result[6*chunk+k]);
+            else result[2*chunk+k]=pcm[k]-result[k];
+        }
+        for(int j=0;j<count;++j) {
+            auto *out=result.data()+j*2*chunk;
+            auto *prev=tail.data()+j*2*overlap;
             for(int k=0;k<2*toWrite;++k)
                 if(!(std::abs(out[k])<=2.f))fail(modelName+" · unsafe amplitude, export stopped");
             writers[j]->append(out,toWrite);
@@ -714,7 +852,7 @@ Map Inference::separate(const Map &track,const QString &destination,bool four,bo
         written+=toWrite;
         job->percent=int(std::clamp(99.*written/total,0.,99.));
         if(last)break;
-        std::copy_n(pcm.data()+2*stride,2*overlap,pcm.data());carried=overlap;
+        std::memmove(pcm.data(),pcm.data()+2*stride,2*overlap*sizeof(float));carried=overlap;
     }
     if(job->stop())return {};
     if(!written)fail(modelName+" · empty input");
@@ -735,6 +873,6 @@ Map Inference::separate(const Map &track,const QString &destination,bool four,bo
     List stems;
     for(const auto &k:keys)stems.append(Map{{"key",k},{"path",QDir(folder).filePath(k+".wav")}});
     job->percent=100;
-    return {{"model",modelName},{"folder",folder},{"stems",stems},{"frames",written},{"rate",demucsRate},{"source",str(track,"title")},{"start",start}};
+    return {{"model",modelName},{"blockFrames",chunk},{"overlapFrames",overlap},{"overlapPercent",d->overlap},{"folder",folder},{"stems",stems},{"frames",written},{"rate",demucsRate},{"source",str(track,"title")},{"start",start}};
 }
 }

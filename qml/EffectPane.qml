@@ -17,6 +17,7 @@ Item {
     readonly property bool loaded:!!meta.path && App.trustedEffect(meta.path)
     readonly property bool tight:width<578
     readonly property int delay:chain.reduce((sum,x)=>sum+(x.on?x.meta.latency:0),0)
+    readonly property var runtime:App.status && current.key?(App.device.effectStatus?.[current.key]||({})):({})
     onChainChanged:{
         if(expected>=0 && chain.length>expected){index=expected;expected=-1}
         else if(index>=chain.length)index=Math.max(0,chain.length-1)
@@ -177,7 +178,9 @@ Item {
             Layout.fillWidth:true;visible:!!panel.meta.name
             Txt {
                 Layout.fillWidth:true;size:11;color:panel.current.error?Ui.amber:Ui.muted
-                text:panel.current.error||[panel.meta.format,panel.meta.vendor,(panel.meta.channels||2)+" ch",(panel.meta.latency||0)+" smp",panel.current.state?Ui.t("状态已保存","State saved"):""].filter(Boolean).join("   ·   ")
+                text:panel.current.error || (panel.runtime.recovering?Ui.t("保持延迟旁路，正在恢复…","Restoring with delay-matched bypass…"):
+                    [panel.meta.format,panel.meta.vendor,(panel.meta.channels||2)+" ch",(panel.runtime.latency??panel.meta.latency??0)+" smp",
+                     panel.runtime.recoveries?Ui.t("已恢复 ","Restored × ")+panel.runtime.recoveries:"",panel.current.state?Ui.t("状态已保存","State saved"):""].filter(Boolean).join("   ·   "))
                 HoverHandler {id:hv}
                 Tip {visible:hv.hovered;text:panel.meta.path||""}
             }

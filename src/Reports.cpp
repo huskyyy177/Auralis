@@ -1,5 +1,6 @@
 #include "Studio.h"
 #include "Encoder.h"
+#include "Acoustics.h"
 #include <QtConcurrent>
 #include <QPdfWriter>
 #include <QTextDocument>
@@ -294,6 +295,58 @@ void Studio::exportFile(const QString &url,const QString &type,const Map &opts) 
     const auto audioCodec=str(opts,"codec","wav");
     auto suffix=Encoder::extension(audioCodec);
     QString ext=QFileInfo(path).suffix().toLower();
+    if(type=="impulse" || type=="sweep") {
+        const bool ir=type=="impulse";
+        if(blind() || (ir && (!measuredImpulse || (opts.contains("ticket") && str(opts,"ticket")!=str(m_measurement,"ticket"))))) {
+            notifyError(trText("请重新测量以生成脉冲响应","Measure again to generate an impulse response"));return;
+        }
+        if(ext.isEmpty())path+=".wav";
+        else if(ext!="wav"){notifyError(trText("请选择 WAV 格式","Choose WAV format"));return;}
+        if(isFile(m_current) && QFileInfo(path)==QFileInfo(str(m_current,"path"))){notifyError(trText("请另选导出文件","Choose a different destination"));return;}
+        if(!beginJob("audio"))return;
+        const int rate=ir?integer(m_measurement,"rate"):48000;
+        auto job=task;
+        auto *future=new QFutureWatcher<RenderResult>(this);
+        connect(future,&QFutureWatcherBase::finished,this,[this,future,path,job]{
+            auto result=future->result();future->deleteLater();
+            if(!job->stop() && result.error.isEmpty()) {
+                m_task["frames"]=result.frames;notifySaved(path,true);
+            }
+            finishJob(result.error);
+        });
+        future->setFuture(QtConcurrent::run(&workers,[ir,pcm=measuredImpulse,opts,rate,path,job]() -> RenderResult {
+            try {
+                auto rendered=ir?Samples{}:sweepSignal(opts);
+                const auto &data=ir?*pcm:rendered;
+                if(job->checkpoint())return {"Cancelled"};
+                if(!floatWave(path,rate,ir?1:2,data))return {"Could not write float WAV"};
+                return {{},qint64(data.size())/(ir?1:2)};
+            } catch(const std::exception &e){return {QString::fromUtf8(e.what())};}
+        }));
+        return;
+    }
+    if(type=="alignedA" || type=="alignedB" || type=="residual") {
+        if(blind() || !diff || !lastCompare.contains("comparedFrames") ||
+           (opts.contains("ticket") && str(opts,"ticket")!=str(lastCompare,"ticket"))) {
+            notifyError(trText("请先完成当前两路音频的对比","Compare the current A/B pair first"));return;
+        }
+        if(ext.isEmpty())path+=".wav";
+        else if(ext!="wav"){notifyError(trText("请选择 WAV 格式","Choose WAV format"));return;}
+        if(!beginJob("audio"))return;
+        auto job=task;
+        auto *future=new QFutureWatcher<RenderResult>(this);
+        connect(future,&QFutureWatcherBase::finished,this,[this,future,path,job]{
+            auto result=future->result();future->deleteLater();
+            if(!job->stop() && result.error.isEmpty()) {
+                m_task["frames"]=result.frames;notifySaved(path,true);
+            }
+            finishJob(result.error);
+        });
+        future->setFuture(QtConcurrent::run(&workers,[a=slotA,b=slotB,result=lastCompare,type,path,job]{
+            return renderComparison(a,b,result,type,path,job);
+        }));
+        return;
+    }
     if(ext.isEmpty()) {
         ext=type=="project"?"auralis":type=="audio"?suffix:type=="playlist"?"m3u8":type=="library" || type=="spectrum"?"csv":"json";
         path+="."+ext;
@@ -316,7 +369,7 @@ void Studio::exportFile(const QString &url,const QString &type,const Map &opts) 
         auto future=new QFutureWatcher<RenderResult>(this);
         connect(future,&QFutureWatcher<RenderResult>::finished,this,[this,future,path,job]{
             auto result=future->result();future->deleteLater();
-            if(!job->stop() && result.error.isEmpty()) notifySaved(path,true);
+            if(!job->stop() && result.error.isEmpty()){m_task["frames"]=result.frames;notifySaved(path,true);}
             finishJob(result.error);
         });
         future->setFuture(QtConcurrent::run(&workers,[job,t=m_current,path,begin=range?m_from:0.,end=range?m_to:0.,
@@ -345,11 +398,13 @@ void Studio::exportFile(const QString &url,const QString &type,const Map &opts) 
             text+="#EXTINF:"+QString::number(int(number(t,"duration")))+","+displayName(t,english()).replace('\n',' ')+"\n"+str(t,"path")+"\n";
         }
         payload=text.toUtf8();
-    } else if(type=="markers" || type=="group") {
+    } else if(type=="markers" || type=="group" || type=="batch") {
         List entries;
         if(type=="markers") entries=markers();
+        else if(type=="batch")entries=opts.value("batchSnapshot").toMap().value("entries").toList();
         else for(auto &uid:m_library.visibleIds()) entries.append(m_library.entry(uid));
         entries.removeIf([](const QVariant &v){return !v.toMap().value("metrics").toMap().contains("frames");});
+        if(type=="batch" && ext=="json") {notifySaved(path,writeBytes(path,json(opts.value("batchSnapshot"))));return;}
         if(entries.isEmpty()){emit message(trText("没有可导出的测量结果","No measured results to export"));return;}
         QString title=type=="markers"?displayName(m_current,english())+trText(" · 区域测量"," · Marked regions"):trText("多文件分析报告","Track comparison");
         if(ext=="pdf"){notifySaved(path,writePdf(path,selectionHtml(entries,title,english())));return;}
@@ -375,17 +430,20 @@ void Studio::exportFile(const QString &url,const QString &type,const Map &opts) 
         auto job=task;
         auto *future=new QFutureWatcher<bool>(this);
         connect(future,&QFutureWatcher<bool>::finished,this,[this,future,job,path] {
-            if(!job->stop())notifySaved(path,future->result());
+            const bool saved=future->result();
+            if(!job->stop() && saved)notifySaved(path,true);
             future->deleteLater();
-            finishJob();
+            finishJob(saved?QString():trText("无法写入媒体库数据","Cannot write library data"));
         });
         future->setFuture(QtConcurrent::run(&workers,[path,ids,records=m_library.snapshot(),asJson=ext=="json",
                                                        activity=flag(opts,"activity"),job] {
             return writeCatalog(path,ids,records,asJson,activity,job);
         }));
         return;
-    } else if(type=="compare") payload=json(Map{{"A",slotA},{"B",slotB},{"result",lastCompare},{"trials",trialLog},{"p",binomialTail(correct,trials)}});
+    } else if(type=="compare") payload=json(Map{{"A",slotA},{"B",slotB},{"result",lastCompare},{"trials",trialLog},{"p",binomialTail(correct,trials)},{"statistics",abxStatistics(correct,trials)}});
     else if(type=="measure") payload=json(m_measurement);
+    else if(type=="nodes" && !m_nodes.isEmpty() && !blind())payload=json(nodes());
+    else if(type=="extension" && !m_extension.isEmpty() && !blind())payload=json(m_extension);
     else if(type=="live" || type=="spectrum" || type=="meter") {
         const int ticket=integer(opts,"frame");
         if(blind() || (ticket && ticket!=stageSerial))return;
@@ -405,8 +463,9 @@ void Studio::exportFile(const QString &url,const QString &type,const Map &opts) 
             auto future=new QFutureWatcher<bool>(this);
             connect(future,&QFutureWatcher<bool>::finished,this,[this,future,path,job]{
                 future->deleteLater();
-                if(!job->stop())notifySaved(path,future->result());
-                finishJob({});
+                const bool saved=future->result();
+                if(!job->stop() && saved)notifySaved(path,true);
+                finishJob(saved?QString():trText("无法写入仪表数据","Cannot write meter data"));
             });
             future->setFuture(QtConcurrent::run(&workers,[frame,kind,path,ext,job,history=ticket?stagedDuration:number(m_prefs,"historySec",8.)]{
                 return writeMeterData(path,kind,frame,history,ext=="json",job);

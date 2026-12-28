@@ -28,6 +28,7 @@ bool match(const TUID a,const TUID b) {return !std::memcmp(a,b,sizeof(TUID));}
     uint32 PLUGIN_API addRef() override {return 2;} \
     uint32 PLUGIN_API release() override {return 1;}
 struct Host final:IHostApplication,IComponentHandler {
+    std::atomic_bool latencyChanged=false;
     Lifetime
     tresult PLUGIN_API queryInterface(const TUID id,void **obj) override {
         if(!obj)return kInvalidArgument;
@@ -47,7 +48,10 @@ struct Host final:IHostApplication,IComponentHandler {
     tresult PLUGIN_API beginEdit(ParamID) override {return kResultOk;}
     tresult PLUGIN_API performEdit(ParamID,ParamValue) override {return kResultOk;}
     tresult PLUGIN_API endEdit(ParamID) override {return kResultOk;}
-    tresult PLUGIN_API restartComponent(int32) override {return kNotImplemented;}
+    tresult PLUGIN_API restartComponent(int32 flags) override {
+        if(flags&kLatencyChanged) {latencyChanged=true;return kResultOk;}
+        return kNotImplemented;
+    }
 };
 struct Value final:IParamValueQueue {
     Lifetime
@@ -278,6 +282,8 @@ public:
         data.inputParameterChanges=&changes;
         data.processContext=&ctx;
         auto ok=processor->process(data)==kResultOk;
+        if(app.latencyChanged.exchange(false) || changes.n || ctx.projectTimeSamples==0)
+            mem.latency=processor->getLatencySamples();
         ctx.projectTimeSamples+=n;
         return ok;
     }

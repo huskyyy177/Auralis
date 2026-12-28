@@ -43,6 +43,8 @@ void windowStereo(const float *p,const float *w,float *out,int n,int mode);
 void magnitudeBins(const float *p,float *out,int n,float norm);
 void windowSamples(const float *samples,const float *window,float *out,int count);
 float dotSamples(const float *x,const float *h,int n);
+double waveletPower(const float *left,const float *right,const float *re,const float *im,int radius);
+void decimateHalf(const float *input,const float *coeff,float *dst,int count);
 void accumulateBins(const float *x,const float *h,float *sum,int n);
 void scaleOutput(const float *samples,float *out,float gain,int count);
 class Spectrum {

@@ -1,4 +1,5 @@
 #include "Analysis.h"
+#include "Acoustics.h"
 #include <numeric>
 #include <mutex>
 
@@ -27,8 +28,8 @@ struct Tone {
     }
 };
 double energy(const DSignal &x) {return std::inner_product(x.begin(),x.end(),x.begin(),0.)/std::max<size_t>(1,x.size());}
-void transfer(Map &result,const Samples &l,const Samples &r,int hz,bool impulse) {
-    int n=1;while(n<int(l.size()) && n<262144) n*=2;
+void transfer(Map &result,const Samples &l,const Samples &r,int hz,bool impulse,int skipped=0) {
+    int n=1;while(n<int(l.size()) && n<524288) n*=2;
     if(n<64) return;
     std::vector<Phasor> L(n/2+1),R(n/2+1);
 #ifdef AURALIS_FFTW
@@ -57,34 +58,91 @@ void transfer(Map &result,const Samples &l,const Samples &r,int hz,bool impulse)
     double maxValue=0;
     for(auto z:L) maxValue=std::max(maxValue,std::abs(z));
     auto H=[&](int k){return impulse?L[k]:(std::abs(L[k])>maxValue*1.e-6?R[k]/L[k]:Phasor{});};
+    // Real cepstral factorization. Positive quefrencies are doubled,
+    // preserving DC and Nyquist, to obtain the minimum-phase reference.
+    if(maxValue<1.e-14){result["error"]="No reference spectrum";return;}
+    Fourier cepstrum(n);Bins logH(n/2+1);Samples real(n);
+    double top=1.e-12;
+    for(int k=0;k<=n/2;++k)top=std::max(top,std::abs(H(k)));
+    for(int k=0;k<=n/2;++k)logH[k]=float(std::log(std::max(std::abs(H(k)),top*1.e-7)));
+    cepstrum.inverse(logH.data(),real.data());
+    for(int i=1;i<n/2;++i)real[i]*=2.f;
+    std::fill(real.begin()+n/2+1,real.end(),0.f);
+    cepstrum.forward(real.data(),logH.data());
+    result["responseFft"]=n;
+    result["phaseReference"]="Minimum phase from real cepstrum; excess includes propagation delay";
     int prev=0;
-    for(int j=0;j<480;++j) {
-        int k=qRound(20.*std::pow((hz*.49)/20.,j/479.)*n/hz);
+    for(int j=0;j<1152;++j) {
+        int k=qRound(10.*std::pow((hz*.49)/10.,j/1151.)*n/hz);
         if(k<=prev || k>=n/2) continue;
         prev=k;
         auto h=H(k);if(std::abs(h)<1.e-15) continue;
-        double group=-1000.*std::arg(H(k+1)*std::conj(H(k-1)))*n/(2*tau*hz);
-        response.append(Map{{"hz",double(k)*hz/n},{"db",db(std::abs(h))},{"phase",std::arg(h)*180./pi},{"delay",group}});
+        const double phase=std::remainder(std::arg(h)-tau*skipped*k/n,tau);
+        const double extra=std::remainder(phase-logH[k].imag(),tau);
+        Map row{{"hz",double(k)*hz/n},{"db",db(std::abs(h))},{"phase",phase*180./pi},
+            {"minimumPhase",std::remainder(double(logH[k].imag()),tau)*180./pi},{"excessPhase",extra*180./pi}};
+        if(std::abs(H(k+1))>1.e-15 && std::abs(H(k-1))>1.e-15) {
+            double group=-(std::arg(H(k+1)*std::conj(h))+std::arg(h*std::conj(H(k-1))))*n/(2*tau);
+            row["delay"]=1000.*(group+skipped)/hz;
+            row["excessDelay"]=1000.*(group+skipped+(logH[k+1].imag()-logH[k-1].imag())*n/(2*tau))/hz;
+        }
+        response.append(row);
     }
     result["response"]=response;
 }
 }
-Map testSignal(const Map &t,const Map &params,const JobPtr &job) {
+static void impulseMetrics(Map &result,Samples &single,int hz,const Map &params,const JobPtr &job,Samples *output) {
+    roomAnalysis(result,single,hz,params,job);
+    if(result.contains("error") || job->checkpoint())return;
+    result["irFrames"]=int(single.size());
+    const int skip=std::max(0,integer(result,"arrivalSample")-hz/100);
+    const auto pre=integer(result.value("sweep").toMap(),"preRollFrames");
+    if(skip) {
+        Samples tail(single.begin()+skip,single.end());
+        transfer(result,tail,tail,hz,true,skip-pre);
+    } else transfer(result,single,single,hz,true,-pre);
+    if(pre)result["phaseReference"]="Relative to the direct synchronization pilot. The 50 ms pre-roll is excluded.";
+    if(output)*output=std::move(single);
+}
+static Map runMeasurement(const Map &t,const Map &params,const JobPtr &job,Samples *output) {
     int kind=integer(params,"type");
+    QString micError;
+    const auto mic=kind>=2?readMicrophone(params,micError):List{};
+    if(!micError.isEmpty())return {{"error",micError}};
+    if(job->checkpoint())return {};
+    auto prepareResponse=[&](Map &result,int rate) {
+        calibrateMicrophone(result,mic,params);
+        if(result.contains("error"))return;
+        resonanceAnalysis(result,params);
+        result.insert(correction(result.value("response").toList(),{},params,rate));
+        result["eqBandLimit"]=integer(params,"bands",8);
+    };
+    if(kind==6) {
+        Samples single;
+        auto result=acquireSweep(t,params,job,single);
+        if(result.contains("error") || job->checkpoint())return result;
+        const int rate=integer(result,"rate");
+        impulseMetrics(result,single,rate,params,job,output);
+        if(result.contains("error") || job->checkpoint())return result;
+        job->percent=85;
+        prepareResponse(result,rate);
+        job->percent=100;
+        return result;
+    }
     const int hz=safeRate(t);
     const double f=bounded(params,"freq",997,1,hz*.49),g=bounded(params,"end",18000,1,hz*.49);
-    auto clip=excerpt(t,hz,number(params,"from"),bounded(params,"duration",3.,.05,15.),[job]{return job->stop();});
+    auto clip=excerpt(t,hz,number(params,"from"),bounded(params,"duration",3.,.05,30.),[job]{return job->stop();});
     if(clip.frames()<32) return {{"error",clip.error.isEmpty()?QString("Insufficient samples"):clip.error}};
     int count=clip.frames();
     Map result{{"type",kind},{"rate",hz},{"frames",count},{"frequency",f},{"frequency2",g}};
     Samples left(count),right(count);
     DSignal x(count);
     int channel=integer(params,"channel",1);
-    double maxValue=0;int loc=0;
+    double maxValue=0;
     for(int i=0;i<count;i++) {
         left[i]=clip.pcm[i*2]; right[i]=clip.pcm[i*2+1];
         x[i]=sampleChannel(left[i],right[i],channel);
-        if(std::abs(x[i])>maxValue){maxValue=std::abs(x[i]);loc=i;}
+        maxValue=std::max(maxValue,std::abs(x[i]));
     }
     result["peak"]=db(maxValue);
     result["rms"]=db(std::sqrt(energy(x)));
@@ -138,25 +196,16 @@ Map testSignal(const Map &t,const Map &params,const JobPtr &job) {
         result["sinad"]=-db(std::sqrt(residual/sig));result["snr"]=-db(std::sqrt(noise/sig));
         result["components"]=components;
         result["verifiedLevel"]=fundamental.amplitude>maxValue*.25;
-    } else if(kind==2) {
-        // Schroeder integration, regression on the -5 to -35 dB decay.
-        DSignal edc(count);
-        double integral=0;
-        for(int j=count-1;j>=0;--j) {integral+=x[j]*x[j];edc[j]=integral;}
-        if(integral<1e-16) return {{"error","No impulse"}};
-        double st=0,sy=0,stt=0,sty=0; int used=0;double floor=0;
-        List decay;
-        int display=std::max(1,count/600);
-        for(int j=loc;j<count;++j) {
-            double y=db(std::sqrt(edc[j]/integral)),sec=(j-loc)/double(hz);
-            if((j-loc)%display==0) decay.append(Map{{"time",sec},{"db",y},{"etc",db(std::abs(x[j])/maxValue)}});
-            if(y<=-5 && y>=-35) {st+=sec;sy+=y;stt+=sec*sec;sty+=sec*y;++used;floor=y;}
+    } else if(kind==2 || kind==4) {
+        auto single=kind==4?deconvolve(left,right,hz,job):Samples(x.begin(),x.end());
+        if(job->checkpoint())return {};
+        if(single.empty())return {{"error","Need a broadband stereo reference, at most 4,194,304 frames"}};
+        if(kind==4) {
+            result["deconvolution"]="R/L, regularization -90 dB";
+            result["irFrames"]=int(single.size());
         }
-        double det=used*stt-st*st;
-        double slope=det>1e-14?(used*sty-st*sy)/det:0.;
-        result["rt60"]=slope<0 && floor<=-34. && used>20?-60./slope:0.;
-        result["arrivalMs"]=1000.*loc/hz;result["arrivalSample"]=loc;result["decay"]=decay;
-        Samples single(x.begin(),x.end());transfer(result,single,single,hz,true);
+        impulseMetrics(result,single,hz,params,job,output);
+        if(result.contains("error") || job->checkpoint())return result;
     } else {
         int n=std::min(count,512000),lag=0;
         left.resize(n);right.resize(n);
@@ -166,8 +215,16 @@ Map testSignal(const Map &t,const Map &params,const JobPtr &job) {
         result["ratioDb"]=db(rms(right))-db(rms(left));
         transfer(result,left,right,hz,false);
     }
+    if(kind>=2 && result.contains("response") && !job->checkpoint()) {
+        job->percent=82;
+        prepareResponse(result,hz);
+    }
     job->percent=100;
     return result;
 }
-}
 
+Map testSignal(const Map &t,const Map &params,const JobPtr &job,Samples *impulse) {
+    try{return runMeasurement(t,params,job,impulse);}
+    catch(const std::exception &x){return {{"error",QString::fromUtf8(x.what())}};}
+}
+}

@@ -1,0 +1,13 @@
+{
+    "protocol": 1,
+    "id": "auralis.dynamics",
+    "name": "Windowed dynamics",
+    "zhName": "分窗动态与瞬态",
+    "version": "1.0",
+    "executable": "AuralisDynamics.exe",
+    "description": "Time-domain crest, active time and transient rise across the original channels.",
+    "parameters": [
+        {"id":"windowMs","label":"Window length","zhLabel":"窗口长度","unit":"ms","min":10,"max":1000,"default":100},
+        {"id":"gateDb","label":"Active threshold","zhLabel":"活动门限","unit":"dBFS","min":-120,"max":0,"default":-48}
+    ]
+}

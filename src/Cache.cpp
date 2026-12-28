@@ -17,7 +17,7 @@ QByteArray unpack(const QByteArray &bytes) {
     return data;
 }
 namespace {
-constexpr quint32 formatVersion=7;
+constexpr quint32 formatVersion=8;
 template<class T> void saveVector(QDataStream &out,const std::vector<T> &x) {
     out<<quint32(x.size()); if(!x.empty())out.writeRawData(reinterpret_cast<const char*>(x.data()),x.size()*sizeof(T));
 }
@@ -40,7 +40,7 @@ bool loadImage(QDataStream &in,QImage &dst) {
     return true;
 }
 bool match(const Map &p,const Map &q) {
-    for(const auto &key:{"analysisFft","analysisWindow","overlap","silentDb","channel","begin","end"})
+    for(const auto &key:{"analysisFft","analysisWindow","overlap","silentDb","channel","begin","end","ambix"})
         if(number(p,key)!=number(q,key)) return false;
     return true;
 }
@@ -55,7 +55,7 @@ bool Analysis::store(const QString &file) const {
     saveVector(out,wave);saveVector(out,bandIntegral);
     for(const auto *v:{&exact,&spectrum,&psd,&left,&right,&histogram,&cepstrum,&autocorr,&crosscorr,&bands,&rms,&peak,
                        &moment,&shortTerm,&psr,&centroid,&flux,&pitch,&chroma,&mfcc}) saveVector(out,*v);
-    out<<silence<<clips<<chords<<beats<<sections<<onsets;
+    out<<silence<<clips<<chords<<beats<<sections<<onsets<<spatial;
     saveImage(out,heat);saveImage(out,mel);saveImage(out,similarity);
     if(out.status()!=QDataStream::Ok) return false;
     auto packed=compressCache(payload);
@@ -90,7 +90,7 @@ Report Analysis::load(const QString &file,const Map &track,const Map &options) {
     for(auto *v:{&p->exact,&p->spectrum,&p->psd,&p->left,&p->right,&p->histogram,&p->cepstrum,&p->autocorr,&p->crosscorr,&p->bands,
                  &p->rms,&p->peak,&p->moment,&p->shortTerm,&p->psr,&p->centroid,&p->flux,&p->pitch,&p->chroma,&p->mfcc})
         if(!loadVector(in,*v)) return {};
-    in>>p->silence>>p->clips>>p->chords>>p->beats>>p->sections>>p->onsets;
+    in>>p->silence>>p->clips>>p->chords>>p->beats>>p->sections>>p->onsets>>p->spatial;
     if(!loadImage(in,p->heat) || !loadImage(in,p->mel) || !loadImage(in,p->similarity) ||
        in.status()!=QDataStream::Ok || p->wave.empty() || p->spectrum.size()!=size_t(p->n/2+1)) return {};
     p->selectBand(number(options,"low"),number(options,"high"));

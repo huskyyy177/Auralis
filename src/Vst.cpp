@@ -1,6 +1,8 @@
 #include "Vst.h"
 #include "../host/Channel.h"
 #include <windows.h>
+#include <QtConcurrent>
+#include <spdlog/spdlog.h>
 #include <algorithm>
 
 namespace audio {
@@ -28,8 +30,7 @@ struct Vst::State {
     int count=0;
     bool offline=false,valid=false;
     QString problem,uid,format="VST3";
-    int channels=2,delay=0,offset=0;
-    Samples passthrough;
+    int channels=2,delay=0;
     bool automated=false,scan=false;
     struct Point {double time,value;};
     struct Param {QString id;double initial;int steps;std::vector<Point> curve;};
@@ -81,7 +82,6 @@ struct Vst::State {
             problem=issue(5); return false;
         }
         channels=mem->channels;delay=mem->latency;
-        if(ch>channels && delay>0)passthrough.resize(size_t(ch-channels)*delay);
         count=std::clamp(int(mem->count),0,maxControls);
         params.reserve(count);
         for(int i=0;i<count;i++)params.push_back({QString::number(mem->params[i].id),mem->params[i].initial,mem->params[i].steps,{}});
@@ -178,24 +178,108 @@ void Vst::normalize(Map &config) {
     config["effects"]=cleaned;config["vstParams"]=values;config["automation"]=curves;
     if(!enabled)config["vst"]=false;
 }
-Vst::Vst(const Map &slot,int rate,int channels,bool offline):d(std::make_unique<State>()) {
+// Keep the dry path and its delay history outside the child process. A
+// replacement can then warm up without moving any of the other channels.
+struct Vst::Runtime {
+    int rate=0,channels=2,capacity=0,cursor=0,warm=0,fade=0,attempts=0,restored=0;
+    bool pending=false,processed=false;
+    QString file,lastProblem;
+    QByteArray saved;
+    Map values,lanes;
+    Samples history;
+    QElapsedTimer retryWindow;
+    QFuture<std::shared_ptr<State>> future;
+    void reserve(int frames) {
+        if(frames<=capacity)return;
+        Samples next(size_t(frames)*channels);
+        for(int i=0;i<capacity;++i)
+            std::copy_n(history.data()+size_t((cursor+i)%capacity)*channels,channels,
+                next.data()+size_t(frames-capacity+i)*channels);
+        history.swap(next);capacity=frames;cursor=0;
+    }
+    void mix(float *input,int frames,int delay,const State &plugin) {
+        const int fadeFrames=std::max(1,rate/100);
+        for(int i=0;i<frames;++i) {
+            float wet=plugin.valid?1.f:0.f;
+            if(plugin.valid && warm>0){wet=0;--warm;}
+            else if(plugin.valid && fade>0)wet=1.f-float(--fade)/fadeFrames;
+            const int pos=cursor>=delay?cursor-delay:cursor-delay+capacity;
+            for(int c=0;c<channels;++c) {
+                auto &x=input[i*channels+c];
+                const float dry=delay?history[pos*channels+c]:x;
+                history[cursor*channels+c]=x;
+                x=wet>0 && c<plugin.channels?std::lerp(dry,plugin.mem->output[c][i],wet):dry;
+            }
+            if(++cursor==capacity)cursor=0;
+        }
+    }
+};
+Vst::Vst(const Map &slot,int rate,int channels,bool offline):d(std::make_shared<State>()),live(std::make_unique<Runtime>()) {
     d->uid=str(slot,"key");d->offline=offline;
-    const auto file=str(slot.value("meta").toMap(),"path");
-    const auto saved=QByteArray::fromBase64(str(slot,"state").toLatin1());
-    if(!permitted(file) || resolve(file)!=file)d->problem="VST3 · Select module";
-    else if(!d->launch(file,rate,channels,saved) && d->problem.isEmpty())d->problem=issue(0);
+    live->rate=rate;live->channels=channels;
+    live->file=str(slot.value("meta").toMap(),"path");
+    live->saved=QByteArray::fromBase64(str(slot,"state").toLatin1());
+    if(!permitted(live->file) || resolve(live->file)!=live->file)d->problem="VST3 · Select module";
+    else if(!d->launch(live->file,rate,channels,live->saved) && d->problem.isEmpty())d->problem=issue(0);
+    live->reserve(std::max(d->delay,std::min(65536,rate/4)));
 }
 Vst::~Vst()=default;
-QString Vst::error() const {return d->problem.isEmpty()?QString():QStringLiteral("Effect|")+d->uid+"|"+QString(d->problem).replace("VST3",d->format);}
-int Vst::latency() const {return d->valid?d->delay:0;}
+void Vst::recover() {
+    if(d->offline || live->pending || d->valid)return;
+    live->lastProblem=QString(d->problem).replace("VST3",d->format);
+    if(!live->retryWindow.isValid() || live->retryWindow.elapsed()>30000) {
+        live->retryWindow.start();live->attempts=0;
+    }
+    if(live->attempts>=1 || live->restored>=3)return;
+    const auto file=live->file,key=d->uid;
+    const auto saved=live->saved;
+    int rate=live->rate,ch=live->channels;
+    live->pending=true;++live->attempts;
+    live->future=QtConcurrent::run([file,key,rate,ch,saved,reason=live->lastProblem]{
+        spdlog::warn("Isolated effect {} failed ({}), restarting",key.toStdString(),reason.toStdString());
+        auto child=std::make_shared<State>();child->uid=key;
+        if(!Vst::permitted(file) || Vst::resolve(file)!=file)child->problem="VST3 · Permission changed";
+        else if(!child->launch(file,rate,ch,saved) && child->problem.isEmpty())child->problem=issue(0);
+        return child;
+    });
+}
+void Vst::adopt() {
+    if(!live->pending || !live->future.isFinished())return;
+    live->pending=false;
+    std::shared_ptr<State> replacement;
+    try {replacement=live->future.result();}catch(...) {}
+    live->future={};
+    if(!replacement || !replacement->valid) {
+        d->problem+=QStringLiteral(" · Restart failed");
+        if(replacement)QThreadPool::globalInstance()->start([retired=std::move(replacement)]()mutable{retired.reset();});
+        return;
+    }
+    d.swap(replacement);
+    QThreadPool::globalInstance()->start([retired=std::move(replacement)]()mutable{retired.reset();});
+    live->warm=d->delay;live->fade=std::max(1,live->rate/100);++live->restored;
+    live->reserve(d->delay);
+    configure(live->values,live->lanes);
+}
+QString Vst::error() const {
+    return d->problem.isEmpty() || live->pending?QString():QStringLiteral("Effect|")+d->uid+"|"+QString(d->problem).replace("VST3",d->format);
+}
+int Vst::latency() const {return d->delay;}
+Map Vst::status() const {
+    return {{"latency",d->delay},{"channels",d->channels},{"recoveries",live->restored},
+        {"recovering",live->pending || live->warm>0 || live->fade>0},{"bypassed",!d->valid},
+        {"lastError",live->lastProblem}};
+}
 const QString &Vst::key() const {return d->uid;}
 QByteArray Vst::save() {
     if(!d->valid)return {};
     d->mem->frames=-1;SetEvent(d->go);
-    if(!d->awaitBlock(1600) || d->mem->length>maxState)return {};
-    return QByteArray(reinterpret_cast<char*>(d->mem->state),d->mem->length);
+    if(!d->awaitBlock(1600)){recover();return {};}
+    if(!d->mem->length || d->mem->length>maxState)return {};
+    live->saved=QByteArray(reinterpret_cast<char*>(d->mem->state),d->mem->length);
+    return live->saved;
 }
 void Vst::configure(const Map &values,const Map &automation) {
+    live->values=values;live->lanes=automation;
     if(!d->valid)return;
     d->automated=false;
     int i=0;
@@ -210,9 +294,11 @@ void Vst::configure(const Map &values,const Map &automation) {
     }
 }
 void Vst::process(float *pcm,int frames,int ch,double seconds,double step) {
-    if(!d->valid)return;
-    auto &m=*d->mem;
+    if(ch!=live->channels || !pcm || frames<=0)return;
+    adopt();
     for(int offset=0;offset<frames;) {
+        if(!d->valid) {live->mix(pcm+offset*ch,frames-offset,d->delay,*d);break;}
+        auto &m=*d->mem;
         int n=std::min(d->automated?256:blockSize,frames-offset);
         const double at=std::max(0.,seconds+offset*step);
         m.projectFrame=std::llround(at*m.rate);
@@ -229,15 +315,24 @@ void Vst::process(float *pcm,int frames,int ch,double seconds,double step) {
         for(int c=0;c<d->channels;c++)for(int i=0;i<n;i++)m.input[c][i]=p[i*ch+c];
         m.frames=n;
         SetEvent(d->go);
-        if(!d->awaitBlock(d->offline?3000:40))return;
-        for(int c=0;c<d->channels;c++)for(int i=0;i<n;i++)if(!std::isfinite(m.output[c][i])) {
-            d->valid=false;d->problem=QStringLiteral("VST3 · Non-finite output");return;
+        if(d->awaitBlock(d->offline?3000:40)) {
+            if(m.latency>1048576 || m.channels!=d->channels) {d->problem=issue(5);d->valid=false;}
+            if(d->valid && int(m.latency)!=d->delay) {
+                if(d->offline && live->processed) {
+                    d->problem="VST3 · Latency changed during offline processing";d->valid=false;
+                } else {
+                    d->delay=int(m.latency);
+                    live->reserve(d->delay);
+                    if(live->warm)live->warm=d->delay;
+                }
+            }
+            for(int c=0;c<d->channels && d->valid;++c)for(int i=0;i<n;++i)if(!std::isfinite(m.output[c][i])) {
+                d->valid=false;d->problem=QStringLiteral("VST3 · Non-finite output");break;
+            }
         }
-        for(int c=0;c<d->channels;c++)for(int i=0;i<n;i++)p[i*ch+c]=m.output[c][i];
-        if(!d->passthrough.empty())for(int i=0;i<n;++i) {
-            for(int c=d->channels;c<ch;++c)std::swap(p[i*ch+c],d->passthrough[d->offset*(ch-d->channels)+c-d->channels]);
-            if(++d->offset==d->delay)d->offset=0;
-        }
+        live->mix(p,n,d->delay,*d);
+        live->processed=true;
+        if(!d->valid)recover();
         offset+=n;
     }
 }

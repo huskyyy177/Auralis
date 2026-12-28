@@ -16,13 +16,14 @@ struct ScaleImages {
     static constexpr int bins=24;
     static constexpr double base=27.5;
     QImage cqt,morlet;
-    QString error;
+    QString error,ticket;
     double highest() const {return base*std::exp2((cqt.height()-1)/double(bins));}
 };
 using ScalePtr=std::shared_ptr<ScaleImages>;
 ScalePtr makeScales(const Map &track,int rate,qint64 frames,int channel,const QString &cache,const JobPtr &job);
 struct Analysis {
-    Map track,options,stats;
+    QString ticket;
+    Map track,options,stats,spatial;
     QString error;
     int rate=0,n=0,hop=0;
     double begin=0,end=0;
@@ -69,14 +70,15 @@ DetailPtr resolveSpectrum(const Map &track,const Map &options,int rate,qint64 to
 struct Difference {
     Map results;
     QString error;
-    Samples freqA,freqB;
+    Samples freqA,freqB,freqDelta;
     Waveform a,b,delta;
     QImage heat;
     double begin=0,duration=0;
 };
 using DiffPtr=std::shared_ptr<Difference>;
 DiffPtr compareTracks(const Map &a,const Map &b,const Map &options,const JobPtr &job);
+Map abxStatistics(int correct,int total);
 double binomialTail(int correct,int total);
 inline int chooseBlindSource(QRandomGenerator &r) {return r.bounded(2);}
-Map testSignal(const Map &track,const Map &options,const JobPtr &job);
+Map testSignal(const Map &track,const Map &options,const JobPtr &job,Samples *impulse=nullptr);
 }

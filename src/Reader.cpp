@@ -10,7 +10,9 @@ extern "C" {
 #include <libavutil/channel_layout.h>
 #include <libavutil/opt.h>
 #include <libswresample/swresample.h>
+#ifndef AURALIS_LITE
 #include <libswscale/swscale.h>
+#endif
 }
 
 namespace audio {
@@ -201,6 +203,24 @@ QByteArray pictureBytes(const Map &track) {
 
 static QImage webpCover(const QByteArray &raw,int size) {
     if(raw.size()<12 || raw.size()>33554432 || !raw.startsWith("RIFF") || raw.mid(8,4)!="WEBP")return {};
+#ifdef AURALIS_LITE
+    // Load only the WebP decoder for artwork. Lite has no video/scaler DLL.
+    struct Webp {
+        using Info=int (*)(const uint8_t *,size_t,int *,int *);
+        using Decode=uint8_t *(*)(const uint8_t *,size_t,uint8_t *,size_t,int);
+        QLibrary dll{QCoreApplication::applicationDirPath()+"/libwebpdecoder-3.dll"};
+        Info info=reinterpret_cast<Info>(dll.resolve("WebPGetInfo"));
+        Decode decode=reinterpret_cast<Decode>(dll.resolve("WebPDecodeRGBAInto"));
+    };
+    static const Webp webp;
+    const auto *bytes=reinterpret_cast<const uint8_t *>(raw.constData());
+    int w=0,h=0;
+    if(!webp.info || !webp.decode || !webp.info(bytes,raw.size(),&w,&h)
+       || w<1 || h<1 || qint64(w)*h>32LL*1024*1024)return {};
+    QImage decoded(w,h,QImage::Format_RGBA8888);
+    if(decoded.isNull() || !webp.decode(bytes,raw.size(),decoded.bits(),decoded.sizeInBytes(),int(decoded.bytesPerLine())))return {};
+    QSize target(w,h);
+#else
     const auto *codec=avcodec_find_decoder(AV_CODEC_ID_WEBP);
     if(!codec)return {};
     auto *ctx=avcodec_alloc_context3(codec);
@@ -218,11 +238,15 @@ static QImage webpCover(const QByteArray &raw,int size) {
     std::memcpy(packet->data,raw.constData(),raw.size());
     if(avcodec_send_packet(ctx,packet)<0 || avcodec_receive_frame(ctx,frame)<0 || frame->width<1 || frame->height<1)return {};
     QSize target(frame->width,frame->height);
+#endif
     int bound=std::clamp(size,64,1536);
-    if(std::min(frame->width,frame->height)>bound)
+    if(std::min(target.width(),target.height())>bound)
         target.scale(bound,bound,Qt::KeepAspectRatioByExpanding);
     if(std::max(target.width(),target.height())>3072)
         target.scale(3072,3072,Qt::KeepAspectRatio);
+#ifdef AURALIS_LITE
+    return decoded.scaled(target,Qt::IgnoreAspectRatio,Qt::SmoothTransformation);
+#else
     QImage result(target,QImage::Format_RGBA8888);
     if(result.isNull())return {};
     scale=sws_getContext(frame->width,frame->height,AVPixelFormat(frame->format),target.width(),target.height(),
@@ -232,6 +256,7 @@ static QImage webpCover(const QByteArray &raw,int size) {
     int stride[]={int(result.bytesPerLine()),0,0,0};
     if(sws_scale(scale,frame->data,frame->linesize,0,frame->height,out,stride)!=target.height())return {};
     return result;
+#endif
 }
 
 QImage coverImage(const QString &path,int size,int index) {
@@ -437,12 +462,13 @@ struct Reader::State {
         }
         const int sr=decoder->sample_rate;
         const double origin=number(track,"offset");
-        requestIn=qRound64((origin+double(pos)/hz)*sr);
+        const auto requestedOut=qRound64(origin*hz)+pos;
+        requestIn=av_rescale_rnd(requestedOut,sr,hz,AV_ROUND_NEAR_INF);
         nextIn=0; lead=0;
         if(!net && (requestIn>sr || frames || eof || offset)) {
             // Decode a short lead-in to recover stateful codec and resampling history.
             auto *s=input.audioStream();
-            qint64 pre=std::max<qint64>(0,requestIn-sr);
+            qint64 pre=std::max<qint64>(0,requestIn-sr-sr/std::gcd(sr,hz));
             qint64 base=(s->start_time==AV_NOPTS_VALUE?0:s->start_time);
             qint64 ts=base+av_rescale_q(pre,AVRational{1,sr},s->time_base);
             int rc=avformat_seek_file(input.ctx,input.stream,INT64_MIN,ts,ts,AVSEEK_FLAG_BACKWARD);
@@ -454,7 +480,7 @@ struct Reader::State {
             if((rc=swr_init(swr))<0) return fail(rc);
         }
         countFromStart=nextIn==0 && vorbisTimeline;
-        seekPending=requestIn>0;
+        seekPending=requestedOut>0;
         frames=offset=0; eof=sent=flushed=false;
         av_packet_unref(packet); av_frame_unref(frame); problem.clear();
         return true;
@@ -504,19 +530,37 @@ struct Reader::State {
             }
             if(rc==0) {
                 if(frame->flags&AV_FRAME_FLAG_CORRUPT) ++errors;
+                int trim=0;
                 if(seekPending) {
                     auto s=input.audioStream();
                     if(!countFromStart && frame->best_effort_timestamp!=AV_NOPTS_VALUE) {
                         qint64 base=s->start_time==AV_NOPTS_VALUE ? 0 : s->start_time;
                         nextIn=av_rescale_q(frame->best_effort_timestamp-base,s->time_base,{1,decoder->sample_rate});
                     }
-                    if(nextIn+frame->nb_samples<=requestIn-decoder->sample_rate/10) {
+                    // Enter SWR on the original input/output lattice. An arbitrary
+                    // packet boundary otherwise adds up to a sample of phase
+                    // error at every new analysis anchor or seek.
+                    const int sr=decoder->sample_rate,period=sr/std::gcd(sr,hz);
+                    auto grid=std::max<qint64>(0,requestIn-sr/10)/period*period;
+                    if(grid<nextIn)grid=((nextIn+period-1)/period)*period;
+                    if(nextIn+frame->nb_samples<=grid) {
                         nextIn+=frame->nb_samples; av_frame_unref(frame); continue;
                     }
-                    lead=std::max<qint64>(0,av_rescale_rnd(requestIn-nextIn,hz,decoder->sample_rate,AV_ROUND_NEAR_INF));
+                    trim=int(grid-nextIn);
+                    lead=std::max<qint64>(0,pos+qRound64(number(track,"offset")*hz)-av_rescale_rnd(grid,hz,sr,AV_ROUND_NEAR_INF));
                     seekPending=false;
                 }
-                int n=convert(const_cast<const uint8_t**>(frame->extended_data),frame->nb_samples);
+                std::vector<const uint8_t*> shifted;
+                auto inputData=const_cast<const uint8_t**>(frame->extended_data);
+                if(trim>0) {
+                    auto fmt=AVSampleFormat(frame->format);
+                    const bool planar=av_sample_fmt_is_planar(fmt)!=0;
+                    const int channels=frame->ch_layout.nb_channels;
+                    const int step=av_get_bytes_per_sample(fmt)*(planar?1:channels);
+                    for(int i=0;i<(planar?channels:1);++i)shifted.push_back(inputData[i]+size_t(trim)*step);
+                    inputData=shifted.data();
+                }
+                int n=convert(inputData,frame->nb_samples-trim);
                 av_frame_unref(frame);
                 if(n>0) return true;
                 continue;

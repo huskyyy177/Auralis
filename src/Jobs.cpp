@@ -1,5 +1,6 @@
 #include "Studio.h"
 #include "Dsd.h"
+#include "Acoustics.h"
 #include <QtConcurrent>
 
 namespace audio {
@@ -30,6 +31,7 @@ void Studio::requestScales() {
         auto result=future->result();
         future->deleteLater();
         if(!job->stop() && source==full && result->error.isEmpty()) {
+            result->ticket=str(m_task,"ticket");
             source->scales=result;
             emit reportChanged();
         }
@@ -42,7 +44,7 @@ void Studio::requestScales() {
 bool Studio::beginJob(const QString &type) {
     if(task) {emit message(trText("请等待当前任务完成或取消任务","Finish or cancel the active task first"));return false;}
     task=std::make_shared<Job>();taskType=type;
-    m_task={{"type",type},{"progress",0},{"paused",false},{"active",true}};
+    m_task={{"ticket",newId()},{"type",type},{"trackId",id()},{"progress",0},{"paused",false},{"active",true}};
     jobTimer.start(95);emit jobChanged();return true;
 }
 void Studio::updateJob() {
@@ -57,6 +59,7 @@ void Studio::updateJob() {
         if(!batchStats.isEmpty() && batchCommit.elapsed()>=450)flushBatch();
     }
     if(taskType=="markers" && batchCount) progress=(100*task->finishedItems+progress)/batchCount;
+    if(taskType=="sweep")progress=std::max(progress,integer(m_task,"progress"));
     m_task["progress"]=progress;m_task["paused"]=task->paused.load();emit jobChanged();
 }
 void Studio::measureMarkers() {
@@ -113,8 +116,13 @@ void Studio::measureMarkers() {
 }
 void Studio::finishJob(const QString &error) {
     const bool cancelled=task && task->stop();
+    auto done=m_task;
+    done["active"]=false;done["paused"]=false;done["cancelled"]=cancelled;
+    if(!cancelled && error.isEmpty())done["progress"]=100;
+    if(!cancelled && !error.isEmpty())done["error"]=error;
     jobTimer.stop();task.reset();taskType.clear();
     m_task.clear();emit jobChanged();
+    emit jobFinished(done);
     if(!error.isEmpty() && !cancelled) notifyError(trText("任务失败","Task failed")+" · "+error);
     backlog.clear();batchCount=completed=0;
     batchJobs.clear();batchStats.clear();batchOptions.clear();
@@ -125,6 +133,7 @@ void Studio::cancelJob() {
     task->cancelled=true;task->paused=false;m_task["cancelling"]=true;emit jobChanged();
 }
 void Studio::pauseJob(){
+    if(taskType=="sweep"){emit message(trText("扫频采集必须连续进行，可取消","Cancel a sweep to stop acquisition"));return;}
     if(!task || task->stop())return;
     task->paused=!task->paused;
     for(auto &job:batchJobs)job->paused=task->paused.load();
@@ -159,6 +168,7 @@ void Studio::analyzeNow(bool selection,bool force) {
     }));
 }
 void Studio::applyReport(const Report &r,bool selection) {
+    r->ticket=str(m_task,"ticket");
     r->selectBand(number(m_prefs,"low"),number(m_prefs,"high"));
     if(selection) {
         selected=r;emit regionChanged();emit message(trText("选区测量已完成","Selection measured"));return;
@@ -232,8 +242,9 @@ void Studio::launchBatchItem() {
             const auto now=m_library.entry(uid);
             if(!job->stop() && r && r->valid() && !now.isEmpty() && now.value("stamp")==t.value("stamp")) {
                 batchStats[uid]=r->stats;
+                emit batchItemReady(uid,r->stats);
                 if(uid==id() && batchOptions==analysisOptions()) {
-                    full=r;emit reportChanged();
+                    r->ticket=str(m_task,"ticket");full=r;emit reportChanged();
                 }
                 if(batchStats.size()>=24)flushBatch();
             } else if(!job->stop())m_task["failed"]=integer(m_task,"failed")+1;
@@ -298,7 +309,7 @@ Map Studio::inspect(double time,double freq,bool useDetail) const {
 }
 Map Studio::compare() const {
     return {{"a",slotA},{"b",slotB},{"result",lastCompare},{"listening",compareOn},{"branch",audible},
-        {"round",roundActive},{"correct",correct},{"trials",trials},{"probability",binomialTail(correct,trials)},{"log",trialLog}};
+        {"round",roundActive},{"correct",correct},{"trials",trials},{"probability",binomialTail(correct,trials)},{"statistics",abxStatistics(correct,trials)},{"log",trialLog}};
 }
 void Studio::slotTrack(int which,int row) {
     if(row>=0 && row<m_queue.size()) setSlot(which,m_queue.at(row).toMap());
@@ -327,10 +338,11 @@ void Studio::runCompare(const Map &options) {
     opts["lufsA"]=number(slotA.value("metrics").toMap(),"lufs",-180);
     opts["lufsB"]=number(slotB.value("metrics").toMap(),"lufs",-180);
     auto future=new QFutureWatcher<DiffPtr>(this);
-    connect(future,&QFutureWatcher<DiffPtr>::finished,this,[this,job,future]{
+    connect(future,&QFutureWatcher<DiffPtr>::finished,this,[this,job,future,options]{
         future->deleteLater();auto data=future->result();
         if(!job->stop() && data->error.isEmpty()) {
-            diff=data;lastCompare=diff->results;emit compareChanged();
+            diff=data;lastCompare=diff->results;lastCompare["settings"]=options;
+            lastCompare["ticket"]=m_task.value("ticket");emit compareChanged();
             emit message(trText("对比计算完成","Comparison complete"));
         }
         finishJob(data->error);
@@ -343,7 +355,7 @@ void Studio::listen(const QString &branch) {
     if(first) {
         savedTransport={{"position",m_position},{"loop",m_loop},{"a",m_a},{"b",m_b},{"from",m_from},{"to",m_to}};
         stop();compareOn=true;
-        m_current=slotA;m_position=std::max(0.,-number(lastCompare,"offset"));
+        m_current=slotA;m_position=number(lastCompare,"begin",std::max(0.,-number(lastCompare,"offset")));
         m_loop=false; m_a=m_b=-1; m_from=m_to=0;
         refreshCurrent();
     }
@@ -378,19 +390,62 @@ void Studio::leaveCompare() {
     m_from=number(savedTransport,"from");m_to=number(savedTransport,"to");savedTransport.clear();
     refreshCurrent();emit compareChanged();
 }
+Map Studio::sweepInfo(const Map &options) const {
+    auto plan=sweepPlan(options);
+    // Resolve the default endpoints once. Do not silently switch to a new
+    // output during the countdown if the system default or a cable changes.
+    auto endpoint=[](const List &devices,const QString &selected) {
+        for(const auto &v:devices) {
+            const auto m=v.toMap();
+            if(str(m,"id").startsWith("asio:"))continue;
+            if(selected.isEmpty()?flag(m,"default"):str(m,"id")==selected)return str(m,"id");
+        }
+        return QString{};
+    };
+    const auto input=endpoint(m_inputs,str(options,"inputDevice")),output=endpoint(m_outputs,str(options,"outputDevice"));
+    plan["inputDevice"]=input;plan["outputDevice"]=output;
+    plan["effectiveLevel"]=number(plan,"level")+bounded(m_prefs,"volume",-12.,-80.,0.);
+    plan["countdownSeconds"]=2;
+    QString blocked;
+    if(blind() || compareOn || m_status || m_dsdMode)
+        blocked=trText("请停止播放、退出对比并选择 PCM","Stop playback, leave comparison and select PCM");
+    else if(flag(m_prefs,"mute") || number(m_prefs,"volume")<=-80.)
+        blocked=trText("当前为静音，请手动检查音量","Muted. Check the volume manually");
+    else if(input.isEmpty() || output.isEmpty())
+        blocked=trText("请选择可用的 WASAPI 输入与输出","Choose active WASAPI input and output devices");
+    plan["blocked"]=blocked;
+    return plan;
+}
 void Studio::measure(const Map &opt) {
-    if(!beginJob("measure")) return;
+    const bool liveSweep=integer(opt,"type")==6 && flag(opt,"liveSweep");
+    auto options=opt;
+    if(liveSweep) {
+        const auto plan=sweepInfo(opt);
+        if(!str(plan,"blocked").isEmpty()){notifyError(str(plan,"blocked"));return;}
+        options["level"]=plan["effectiveLevel"];
+        options["inputDevice"]=plan["inputDevice"];
+        options["outputDevice"]=plan["outputDevice"];
+        options["from"]=0.;
+    }
+    if(!beginJob(liveSweep?"sweep":"measure")) return;
     auto job=task;
     Map t=flag(opt,"useGenerator")?toneTrack(m_generator):m_current;
-    if(isLive(t) || t.isEmpty()) {finishJob(trText("请先加载测量文件","Load a measurement file"));return;}
+    if(!liveSweep && (isLive(t) || t.isEmpty())) {finishJob(trText("请先加载测量文件","Load a measurement file"));return;}
+    auto ir=std::make_shared<Samples>();
     auto future=new QFutureWatcher<Map>(this);
-    connect(future,&QFutureWatcher<Map>::finished,this,[this,future,job,t]{
+    connect(future,&QFutureWatcher<Map>::finished,this,[this,future,job,t,liveSweep,ir,opt]{
         auto result=future->result();future->deleteLater();
         if(!job->stop() && !result.contains("error")) {
-            m_measurement=result;m_measurement["title"]=displayName(t,english());emit measurementChanged();scheduleSave();
+            measuredImpulse=ir->empty()?nullptr:ir;
+            m_measurement=result;
+            m_measurement["impulseReady"]=bool(measuredImpulse);
+            m_measurement["settings"]=opt;
+            m_measurement["title"]=liveSweep?str(result.value("sweep").toMap(),"input"):displayName(t,english());
+            m_measurement["ticket"]=m_task.value("ticket");
+            emit measurementChanged();scheduleSave();
         }
         finishJob(str(result,"error"));
     });
-    future->setFuture(QtConcurrent::run(&workers,[t,opt,job]{return testSignal(t,opt,job);}));
+    future->setFuture(QtConcurrent::run(&workers,[t,options,job,ir]{return testSignal(t,options,job,ir.get());}));
 }
 }

@@ -2,11 +2,11 @@
 #include <numeric>
 
 namespace audio {
-void TapBus::push(const float *a,const float *b,const float *c,int ch,int frames,int hz,int generation) {
+void TapBus::push(const float *a,const float *b,const float *c,int ch,int frames,int hz,int generation,int node) {
     const unsigned start=wr.load(std::memory_order_relaxed);
     if(start-rd.load(std::memory_order_acquire)+unsigned(frames)>capacity) { ++drops; return; }
     for(int i=0,j=0;i<frames;++i,j+=ch)
-        ring[(start+i)&(capacity-1)]={a[j],a[j+1],b[j],b[j+1],c[j],c[j+1],hz,generation};
+        ring[(start+i)&(capacity-1)]={a[j],a[j+1],b[j],b[j+1],c[j],c[j+1],hz,generation,node};
     wr.store(start+frames,std::memory_order_release);
 }
 void TapBus::drain(std::vector<TapSample> &dst) {
@@ -45,11 +45,14 @@ void Monitor::clearPeaks() {
 void Monitor::resetBlock() { totalInBlock=0; sxx=syy=sxy=sx=sy=peakL=peakR=0; }
 void Monitor::feed(const TapSample *samples,int count) {
     if(count<=0) return;
-    int tap=integer(opt,"tap",0),start=head;
+    int tap=integer(opt,"tap",0),start=head,added=0;
+    const int stage=tap>=3?nodeCode(str(opt,"tapNode")):-1;
     for(int i=0;i<count;++i) {
         auto &s=samples[i];
-        double x=tap==0?s.inL:tap==1?s.fxL:s.outL;
-        double y=tap==0?s.inR:tap==1?s.fxR:s.outR;
+        if((tap==1 || tap>=3) && stage!=s.node)continue;
+        ++added;
+        double x=tap==0?s.inL:tap==2?s.outL:s.fxL;
+        double y=tap==0?s.inR:tap==2?s.outR:s.fxR;
         pre[head*2]=s.inL; pre[head*2+1]=s.inR;
         ring[head*2]=float(x); ring[head*2+1]=float(y);
         sx+=x; sy+=y; sxx+=x*x; syy+=y*y; sxy+=x*y;
@@ -61,7 +64,7 @@ void Monitor::feed(const TapSample *samples,int count) {
         }
     }
     if(head>start) loud->add(ring.data()+2*start,head-start);
-    totalInBlock+=count; received+=count;
+    totalInBlock+=added; received+=added;
 }
 void Monitor::measure(bool full) {
     if(!totalInBlock) return;
@@ -171,7 +174,7 @@ void Monitor::measure(bool full) {
         }
         double corr=sxx*syy>1.e-24?std::clamp(sxy/std::sqrt(sxx*syy),-1.,1.):0.;
         double side=std::max(0.,sxx+syy-2*sxy),mid=std::max(0.,sxx+syy+2*sxy);
-        d.parameters={{"window",integer(opt,"window")},{"tap",integer(opt,"tap")},{"channel",mode},
+        d.parameters={{"window",integer(opt,"window")},{"tap",integer(opt,"tap")},{"tapNode",str(opt,"tapNode")},{"channel",mode},
                       {"average",averaging},{"smoothMs",smooth},{"octaves",step},{"fft",n},{"rate",hz}};
         d.values={{"rate",hz},{"fft",n},{"peakL",db(peakL)},{"peakR",db(peakR)},{"peak",db(peak)},
             {"max",db(peakEver)},{"rmsL",db(rmsL)},{"rmsR",db(rmsR)},{"rms",db(rms)},{"vuL",db(sumL)},{"vuR",db(sumR)},
@@ -201,15 +204,19 @@ LivePtr Monitor::preview(const Map &t,double pos,const Map &settings,const Map &
     Dsp chain(previewConfig,rate);
     const int hop=std::max(rate/48,std::max(1,clip.frames()/384));
     std::vector<TapSample> samples(hop);
-    Samples processed(2*hop);
+    Samples processed(2*hop),tapped(2*hop);
+    const auto requested=integer(settings,"tap")>=3?nodeCode(str(settings,"tapNode")):-1;
+    if(requested>=0 && !activeNodes(previewConfig).contains(str(settings,"tapNode")))return {};
     const float gain=flag(settings,"mute")?0.f:float(amp(number(settings,"volume",-12.)));
     for(int i=0;i<clip.frames();i+=hop) {
         if(job && job->stop()) return {};
         int count=std::min(hop,clip.frames()-i);
         auto *p=clip.pcm.data()+2*i;
         std::copy_n(p,count*2,processed.data());
-        chain.process(processed.data(),count);
-        for(int j=0;j<count;++j) samples[j]={p[j*2],p[j*2+1],processed[2*j],processed[2*j+1],processed[2*j]*gain,processed[2*j+1]*gain,rate,0};
+        MeterTap tap(requested,tapped.data());
+        chain.process(processed.data(),count,-1.,1.,requested>=0?&tap:nullptr);
+        const auto *selected=tap.found>=0?tapped.data():processed.data();
+        for(int j=0;j<count;++j) samples[j]={p[j*2],p[j*2+1],selected[2*j],selected[2*j+1],processed[2*j]*gain,processed[2*j+1]*gain,rate,0,tap.found};
         m.feed(samples.data(),count);
         if(i+hop>=clip.frames() || i+2*hop<clip.frames()) m.measure(i+hop>=clip.frames());
     }

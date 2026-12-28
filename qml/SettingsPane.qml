@@ -10,9 +10,9 @@ Sheet {
     heading:Ui.en?"Settings":"设置"
     glyph:"settings"
     width:Math.min(830,Overlay.overlay.width-50)
-    height:Math.min(665,Overlay.overlay.height-48)
-    readonly property var names:Ui.en?["General","Audio output","Instruments","Library & cache","Guide & shortcuts","Diagnostics","About","DSD / SACD"]:["常规","音频输出","分析仪表","媒体库与缓存","使用说明与快捷键","诊断信息","关于","DSD / SACD"]
-    readonly property var icons:["sliders-horizontal","headphones","audio-lines","database","keyboard","cpu","info","disc-3"]
+    height:Math.min(/*@full*/prefs.section===8?763:/*@end*/665,Overlay.overlay.height-48)
+    readonly property var names:Ui.en?["General","Audio output","Instruments","Library & cache","Guide & shortcuts","Diagnostics","About","DSD / SACD"/*@full*/,"AI control · MCP"/*@end*/]:["常规","音频输出","分析仪表","媒体库与缓存","使用说明与快捷键","诊断信息","关于","DSD / SACD"/*@full*/,"AI 控制 · MCP"/*@end*/]
+    readonly property var icons:["sliders-horizontal","headphones","audio-lines","database","keyboard","cpu","info","disc-3"/*@full*/,"plug-zap"/*@end*/]
     component Desc:Txt {Layout.fillWidth:true;color:Ui.muted;wrapMode:Text.Wrap;elide:Text.ElideNone;lineHeight:1.4;size:12}
     component Divider:Line {Layout.fillWidth:true;Layout.topMargin:7;Layout.bottomMargin:4}
     component Pick:FormLine {
@@ -42,7 +42,7 @@ Sheet {
             ColumnLayout {
                 anchors.fill:parent;anchors.margins:10;spacing:4
                 Repeater {
-                    model:[0,1,7,2,3,4,5,6]
+                    model:[0,1,7,2,3,/*@full*/8,/*@end*/4,5,6]
                     Btn {
                         required property int index;required property string modelData
                         Layout.fillWidth:true;Layout.preferredHeight:37
@@ -56,7 +56,7 @@ Sheet {
                     onClicked:App.setting("language",Ui.en?"zh":"en")
                 }
                 Line {Layout.fillWidth:true}
-                Txt {text:"Auralis   "+App.version;size:11;numeric:true;color:Ui.dim;Layout.leftMargin:8;Layout.topMargin:8;Layout.bottomMargin:4}
+                Txt {text:Qt.application.name+"   "+App.version;size:11;numeric:true;color:Ui.dim;Layout.leftMargin:8;Layout.topMargin:8;Layout.bottomMargin:4}
             }
         }
         Line {vertical:true;Layout.fillHeight:true;color:Ui.rim}
@@ -67,7 +67,7 @@ Sheet {
                 Loader {
                     id:current
                     Layout.fillWidth:true;Layout.preferredHeight:item?item.implicitHeight:1
-                    sourceComponent:[general,audio,analyzer,catalog,guide,diagnostics,about,dsdSettings][prefs.section]
+                    sourceComponent:[general,audio,analyzer,catalog,guide,diagnostics,about,dsdSettings/*@full*/,mcpSettings/*@end*/][prefs.section]
                     onLoaded:scroll.contentY=0
                 }
             }
@@ -75,7 +75,7 @@ Sheet {
             RowLayout {
                 Layout.fillWidth:true;Layout.preferredHeight:55;Layout.leftMargin:22;Layout.rightMargin:16
                 Icon {name:"check";ink:Ui.green;side:15}
-                Txt {text:prefs.section===7?Ui.t("直通仅限本次运行","Passthrough is session-only"):Ui.t("已自动保存","Saved automatically");size:11;color:Ui.muted;Layout.fillWidth:true}
+                Txt {text:prefs.section===8?Ui.t("附加权限仅本次运行有效","Extra permissions reset on restart"):prefs.section===7?Ui.t("直通仅限本次运行","Passthrough is session-only"):Ui.t("已自动保存","Saved automatically");size:11;color:Ui.muted;Layout.fillWidth:true}
                 Btn {text:Ui.t("完成","Done");primary:true;Layout.preferredWidth:87;onClicked:prefs.close()}
             }
         }
@@ -110,7 +110,7 @@ Sheet {
                 }
                 Field {mono:true;Layout.preferredWidth:84;text:App.prefs.accent;maximumLength:7;onEditingFinished:{if(/^#[\da-fA-F]{6}$/.test(text))App.setting("accent",text);text=App.prefs.accent}}
             }
-            Pick {label:Ui.t("本地 AI 推理","Local inference");key:"aiBackend";options:[Ui.t("自动","Automatic"),"CPU","DirectML"]}
+            /*@full*/Pick {label:Ui.t("本地 AI 推理","Local inference");key:"aiBackend";options:[Ui.t("自动","Automatic"),"CPU","DirectML","CUDA"]}/*@end*/
             Pick {label:Ui.t("文本大小","Text size");key:"textScale";values:[.92,1,1.08,1.16];options:["92%","100%","108%","116%"]}
             Divider {}
             Heading {text:Ui.t("播放行为","Playback behavior")}
@@ -322,7 +322,7 @@ Sheet {
                 ["Ctrl+← / →",Ui.t("上一首 / 下一首","Previous / next")],["← / →",Ui.t("前后移动 5 秒","Seek 5 seconds")],["[   ]",Ui.t("设置循环起止点","Set loop points")],
                 ["Ctrl+G",Ui.t("精确定位","Precise seek")],["M",Ui.t("添加标记","Add marker")],["F / F5",Ui.t("冻结仪表 / 分析整曲","Freeze meters / analyze track")],
                 ["Ctrl+B",Ui.t("切换 DSP 旁路","Bypass DSP")],["Ctrl+E",Ui.t("导出音频","Render audio")],["Ctrl+S",Ui.t("保存工程","Save project")],
-                ["Alt+I",Ui.t("曲目详情","Track details")],["Ctrl+K",Ui.t("本地 AI","Local AI")],
+                ["Alt+I",Ui.t("曲目详情","Track details")]/*@full*/,["Ctrl+K",Ui.t("本地 AI","Local AI")]/*@end*/,
                 ["Alt+1 … 5",Ui.t("切换主工作区","Switch workspace")],["Alt+6 / 7 / 8",Ui.t("对比 / DSP / 测量独立窗口","Compare / DSP / measurement windows")],["Ctrl+1 / 2",Ui.t("显示两侧面板","Toggle side panes")],["F11",Ui.t("切换全屏","Full screen")],["Ctrl+,",Ui.t("设置","Settings")]]
                 Pair {required property var modelData;Layout.fillWidth:true;label:modelData[1];value:modelData[0];ink:Ui.accent}
             }
@@ -335,6 +335,22 @@ Sheet {
             spacing:9
             property var runtime:App.diagnostics
             Timer {interval:1050;running:prefs.visible;repeat:true;onTriggered:info.runtime=App.diagnostics}
+            RowLayout {
+                Layout.fillWidth:true
+                Heading {text:Ui.t("本地崩溃报告","Local crash reports")+"  ·  "+Maintenance.crashes.length}
+                Btn {text:Ui.t("查看目录","Open folder");glyph:"folder-open";flat:true;onClicked:Maintenance.showCrashes()}
+            }
+            Desc {text:Ui.t("最多保留 20 份报告，只记录组件、版本、时间、异常码和模块偏移。不会自动上传。","Up to 20 local reports. Records version, time, component, exception code and module offset. No automatic uploads.")}
+            Repeater {
+                model:Maintenance.crashes.slice(0,4)
+                RowLayout {
+                    required property int index;required property var modelData
+                    Layout.fillWidth:true
+                    Txt {text:modelData.utc+"  ·  "+modelData.component+"  ·  "+(modelData.code||modelData.kind);size:11;numeric:true;Layout.fillWidth:true}
+                    Btn {text:Ui.t("复制","Copy");glyph:"copy";flat:true;onClicked:{App.copyText(Maintenance.report(parent.index));App.showMessage(Ui.t("已复制报告","Report copied"))}}
+                }
+            }
+            Divider {}
             Heading {text:Ui.t("运行环境","Runtime")}
             Pair {Layout.fillWidth:true;label:Ui.t("系统","Operating system");value:info.runtime.os;mono:false}
             Pair {Layout.fillWidth:true;label:"Qt";value:info.runtime.qt}
@@ -363,6 +379,55 @@ Sheet {
             Btn {text:Ui.t("查看日志文件","Reveal log file");glyph:"file-text";onClicked:App.reveal(App.dataDir+"/auralis.log")}
         }
     }
+    /*@full*/
+    Component {
+        id:mcpSettings
+        ColumnLayout {
+            spacing:9
+            FormLine {
+                label:Ui.t("允许当前用户通过 MCP 连接","Allow local MCP connections")
+                Txt {text:Mcp.enabled?Mcp.clients+Ui.t(" 个连接"," connected"):Ui.t("已关闭","Off");size:11;color:Mcp.enabled?Ui.accent:Ui.muted}
+                Toggle {checked:Mcp.enabled;onToggled:Mcp.enable(checked)}
+            }
+            Desc {text:Ui.t("向同一 Windows 用户的本机程序开放曲库、选区、测量与 AI 分析。连接的 AI 客户端可能把读取到的结果发送给它的模型提供商。","Local clients running as your Windows user can read the library, set selections and run analyses. AI clients may send results to their model provider.")}
+            Txt {visible:!!Mcp.latest;Layout.fillWidth:true;numeric:true;color:Ui.accent;size:11;text:Mcp.latest}
+            Divider {}
+            Heading {text:Ui.t("本次运行的附加权限","Additional permissions for this session")}
+            Repeater {
+                model:["import","export","dsp","playback","capture","extensions"]
+                FormLine {
+                    required property int index
+                    required property string modelData
+                    enabled:Mcp.enabled;opacity:enabled?1:.55
+                    label:(Ui.en?["Import local audio files","Write to MCP Exports","Edit DSP and trusted effect parameters","Start playback and ABX monitoring","Start microphone or system capture","Run user-registered analysis plug-ins"]:
+                        ["导入本机音频文件","写入 MCP Exports 目录","修改 DSP 与已信任插件的参数","启动播放和 ABX 试听","启动麦克风或系统回环采集","运行用户已注册的分析插件"])[index]
+                    Toggle {checked:!!Mcp.grants[parent.modelData];onToggled:Mcp.grant(parent.modelData,checked)}
+                }
+            }
+            Divider {}
+            Heading {text:Ui.t("连接 AI 客户端","Connect an AI client")}
+            Choice {
+                id:connectionMode;Layout.fillWidth:true;selectedIndex:0
+                model:Ui.en?["Current window · stdio","Independent analysis · stdio"]:["连接当前窗口 · stdio","独立后台分析 · stdio"]
+            }
+            Desc {text:connectionMode.currentIndex===0?Ui.t("启用上方开关，复制配置到客户端并重启连接。分析会反映在当前窗口。","Enable the switch above. Paste the configuration into your client and reconnect to work in this window."):
+                  Ui.t("独立模式使用单独的曲库。允许本机文件导入、导出与 DSP 编辑，禁用播放和采集。","Standalone mode uses its own library and permits local imports, exports and DSP editing. Playback and capture are disabled.")}
+            Txt {Layout.fillWidth:true;text:Mcp.program;numeric:true;size:11;elide:Text.ElideMiddle}
+            RowLayout {
+                Layout.fillWidth:true
+                Repeater {
+                    model:["Codex · TOML","MCP · JSON"]
+                    Btn {
+                        required property string modelData
+                        required property int index
+                        Layout.fillWidth:true;glyph:"copy";text:modelData
+                        onClicked:{App.copyText(Mcp.configuration(index===0,connectionMode.currentIndex===1));App.showMessage(Ui.t("已复制 MCP 配置","MCP settings copied"))}
+                    }
+                }
+            }
+        }
+    }
+    /*@end*/
     Component {
         id:about
         ColumnLayout {
@@ -371,15 +436,48 @@ Sheet {
                 spacing:15;Layout.topMargin:4;Layout.bottomMargin:10
                 Image {Layout.preferredWidth:64;Layout.preferredHeight:64;source:"qrc:/assets/brand.png"}
                 ColumnLayout {
-                    Txt {text:"Auralis";font.family:Ui.latin;strong:true;size:26;color:Ui.ink}
+                    Txt {text:Qt.application.name;font.family:Ui.latin;strong:true;size:26;color:Ui.ink}
                     Txt {text:Ui.t("音频播放与分析工作站","Audio Playback & Analysis Workstation");size:13;color:Ui.muted}
                 }
             }
             Pair {Layout.fillWidth:true;label:Ui.t("版本","Version");value:App.version+"  ·  Windows x64"}
             Divider {}
+            Heading {text:Ui.t("版本更新","Software updates")}
+            FormLine {
+                label:Ui.t("每天自动检查 GitHub 正式发布","Check GitHub Releases daily")
+                Toggle {checked:Maintenance.automatic;onToggled:Maintenance.automatic=checked}
+            }
+            RowLayout {
+                Layout.fillWidth:true
+                Btn {enabled:!Maintenance.update.checking;glyph:"refresh-cw";text:Ui.t("检查更新","Check for updates");onClicked:Maintenance.check()}
+                Btn {text:Maintenance.update.available?Ui.t("获取新版本","Get update"):"GitHub Releases";primary:!!Maintenance.update.available;onClicked:Maintenance.releases()}
+                Item {Layout.fillWidth:true}
+            }
+            Desc {
+                readonly property var u:Maintenance.update
+                color:u.error?Ui.amber:u.available?Ui.accent:Ui.muted
+                text:u.checking?Ui.t("正在连接 GitHub…","Checking GitHub…"):u.error?Ui.t("检查失败 · ","Check failed · ")+u.error:
+                    u.empty?Ui.t("项目暂未提供公开正式版本。","No public stable release is available."):u.tag?
+                    (u.available?Ui.t("新版本 ","New version "):Ui.t("当前版本已是最新。GitHub 正式版 ","Up to date. GitHub release "))+u.tag:
+                    Ui.t("仅查询 huskyyy177/Auralis 的公开版本。手动选择下载安装，不上传曲库或日志。","Checks public releases of huskyyy177/Auralis. You choose when to download and install. No library or log uploads.")
+            }
+            Txt {visible:!!Maintenance.update.checked;Layout.fillWidth:true;size:11;color:Ui.dim;text:Ui.t("上次检查  ","Last check  ")+(Maintenance.update.checked||"")}
+            Divider {}
             Heading {text:Ui.t("引擎与第三方组件","Engine & components")}
-            Desc {text:"C++20   ·   Qt "+App.diagnostics.qt+"   ·   Qt Quick Scene Graph\nWASAPI   ·   ASIO   ·   VST3   ·   CLAP\nONNX Runtime   ·   DirectML   ·   Northlight CLAP   ·   MERT\nHTDemucs   ·   BS-RoFormer   ·   Basic Pitch   ·   RMVPE   ·   Whisper\nFFmpeg 8.1   ·   SoXR   ·   SoundTouch   ·   TagLib\nFFTW3   ·   libebur128   ·   Eigen   ·   Google Highway\nSQLite FTS5   ·   Zstandard   ·   spdlog   ·   fmt   ·   Lucide"}
-            Desc {text:Ui.t("HTDemucs 模型仅供非商业使用。FFTW3 与 ASIO SDK 使用 GPL 许可。分发或闭源商用前请核对授权。许可证与来源见程序目录中的 licenses。","HTDemucs weights are non-commercial. FFTW3 and ASIO SDK use GPL terms. Review licensing for distribution or proprietary use. See licenses for notices and sources.")}
+            Desc {
+                text:"C++20   ·   Qt "+App.diagnostics.qt+"   ·   Qt Quick Scene Graph\nWASAPI   ·   ASIO   ·   VST3   ·   CLAP\n"
+                /*@full*/
+                    +"ONNX Runtime   ·   CUDA   ·   DirectML   ·   Northlight CLAP   ·   MERT\n"
+                    +"HTDemucs   ·   BS-RoFormer   ·   Basic Pitch   ·   RMVPE   ·   Whisper\n"
+                /*@end*/
+                    +"FFmpeg 8.1   ·   SoXR   ·   SoundTouch   ·   TagLib\n"
+                    +"FFTW3   ·   libebur128   ·   "/*@full*/+"GstPEAQ   ·   "/*@end*/+"Eigen   ·   Google Highway\n"
+                    +"SQLite FTS5   ·   Zstandard   ·   spdlog   ·   fmt   ·   Lucide"
+            }
+            Desc {
+                text: /*@full*/Ui.t("HTDemucs 与 MERT 模型仅供非商业使用。","HTDemucs and MERT weights are non-commercial. ")+/*@end*/
+                    Ui.t("FFTW3 与 ASIO SDK 使用 GPL 许可。分发或闭源商用前请核对授权。许可证与来源见程序目录中的 licenses。","FFTW3 and ASIO SDK use GPL terms. Review licensing for distribution or proprietary use. See licenses for notices and sources.")
+            }
         }
     }
 }

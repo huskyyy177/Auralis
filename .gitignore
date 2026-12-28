@@ -1,4 +1,8 @@
 .build/
 Auralis/
+AuralisLite/
+/Auralis-*.zip
+/Auralis-*.zip.part
+__pycache__/
 *.user
 .vs/

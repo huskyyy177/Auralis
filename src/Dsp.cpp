@@ -12,6 +12,30 @@ QStringList orderedModules(const Map &config) {
     for(const auto &name:config.value("order").toStringList()) if(keys.removeOne(name)) result.append(name);
     return result+keys;
 }
+QStringList activeNodes(const Map &config) {
+    QStringList out;
+    if(flag(config,"bypass"))return out;
+    for(const auto &key:orderedModules(config)) {
+        if(!flag(config,key))continue;
+        if(key!="vst")out.append(key);
+        else {
+            int index=0;
+            for(const auto &row:Vst::rack(config)) {
+                if(flag(row.toMap(),"on"))out.append("effect:"+QString::number(index));
+                ++index;
+            }
+        }
+    }
+    return out;
+}
+int nodeCode(const QString &key) {
+    static const auto keys=[]{
+        auto names=dspOrder();
+        for(int i=0;i<8;++i)names.append("effect:"+QString::number(i));
+        return names;
+    }();
+    return int(keys.indexOf(key));
+}
 Samples eqFrequencies(int n) {
     if(n==15) return {25,40,63,100,160,250,400,630,1000,1600,2500,4000,6300,10000,16000};
     if(n==31) return {20,25,31.5,40,50,63,80,100,125,160,200,250,315,400,500,630,800,1000,1250,1600,2000,2500,3150,4000,5000,6300,8000,10000,12500,16000,20000};
@@ -185,6 +209,7 @@ Samples firKernel(double freq,int rate,bool high) {
 }
 struct Module {
     QString key;
+    int code=-1;
     std::vector<Biquad> filters;
     std::unique_ptr<Vst> vst;
     std::vector<std::unique_ptr<Convolver>> conv;
@@ -328,6 +353,7 @@ struct Dsp::State {
 };
 Dsp::Dsp(const Map &config,int rate,int channels,bool offline):d(std::make_unique<State>()) {
     d->hz=rate; d->ch=std::clamp(channels,2,8);
+    const auto nodes=activeNodes(config);
     if(!flag(config,"bypass"))
         for(const auto &id:orderedModules(config))
             if(flag(config,id)) {
@@ -338,10 +364,11 @@ Dsp::Dsp(const Map &config,int rate,int channels,bool offline):d(std::make_uniqu
                     }
                 } else d->chain.emplace_back(id,config,rate,d->ch,d->problem,offline);
             }
+    for(size_t i=0;i<d->chain.size();++i)d->chain[i].code=nodeCode(nodes.value(i));
 }
 Dsp::~Dsp()=default;
 bool Dsp::empty() const {return d->chain.empty();}
-void Dsp::process(float *buf,int frames,double seconds,double speed) {
+void Dsp::process(float *buf,int frames,double seconds,double speed,DspTap *tap) {
     if(d->chain.empty())return;
     if(seconds>=0)d->time=seconds;
     const double step=speed/d->hz;
@@ -352,6 +379,7 @@ void Dsp::process(float *buf,int frames,double seconds,double speed) {
             prior+=module.vst->latency();
             if(d->problem.isEmpty())d->problem=module.vst->error();
         } else module.apply(buf,frames,d->ch);
+        if(tap)tap->observe(module.code,buf,frames,d->ch,prior);
     }
     d->time+=frames*step;
     for(int i=0;i<frames*d->ch;++i) if(!std::isfinite(buf[i])) buf[i]=0;
@@ -377,6 +405,11 @@ int Dsp::latency() const {
     int count=0;
     for(const auto &m:d->chain)if(m.vst)count+=m.vst->latency();
     return count;
+}
+Map Dsp::effectsStatus() const {
+    Map out;
+    for(const auto &m:d->chain)if(m.vst)out[m.vst->key()]=m.vst->status();
+    return out;
 }
 QByteArray Dsp::snapshot(const QString &key) {
     for(auto &m:d->chain)if(m.vst && m.vst->key()==key)return m.vst->save();

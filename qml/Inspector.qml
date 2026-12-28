@@ -172,7 +172,7 @@ Box {
                 model:[["album",Ui.t("专辑","Album")],["genre",Ui.t("流派","Genre")],["date",Ui.t("年份","Year")],["composer",Ui.t("作曲者","Composer")],["publisher",Ui.t("发行商","Publisher")],["disc",Ui.t("盘号","Disc")],["track",Ui.t("音轨","Track")],["encoder",Ui.t("编码器","Encoder")]]
                 Pair {required property var modelData;visible:!!rail.t[modelData[0]];Layout.fillWidth:true;label:modelData[1];value:rail.t[modelData[0]]||"";mono:false}
             }
-            Btn {visible:rail.t.type==="file";glyph:"split";text:Ui.t("音源分离","Separate stems");Layout.fillWidth:true;onClicked:Ui.shell.openAi(rail.t,2)}
+            /*@full*/Btn {visible:rail.t.type==="file";glyph:"split";text:Ui.t("音源分离","Separate stems");Layout.fillWidth:true;onClicked:Ui.shell.openAi(rail.t,2)}/*@end*/
             Btn {visible:rail.t.type==="file";glyph:"info";text:Ui.t("歌曲信息","Track information");Layout.fillWidth:true;onClicked:Ui.shell.openDetails(rail.t)}
             Btn {visible:rail.page!==1 && rail.t.type==="file";glyph:"file-text";text:Ui.t("导入歌词","Import lyrics");Layout.fillWidth:true;onClicked:Ui.shell.openLyrics(rail.t)}
             Btn {visible:rail.t.type==="file";glyph:"image";text:Ui.t("管理封面","Choose artwork");Layout.fillWidth:true;onClicked:Ui.shell.openDialog("artwork",{"ids":[rail.t.id],"entry":rail.t})}
@@ -265,6 +265,8 @@ Box {
             Pair {Layout.fillWidth:true;label:Ui.t("答对 / 总数","Correct / total");value:App.compare.correct+" / "+App.compare.trials;ink:Ui.accent}
             Pair {Layout.fillWidth:true;label:Ui.t("正确率","Accuracy");value:App.compare.trials?Ui.fmt(100*App.compare.correct/App.compare.trials,1)+" %":"—"}
             Pair {Layout.fillWidth:true;label:Ui.t("单侧 p 值","One-sided p");value:App.compare.trials?Number(App.compare.probability).toPrecision(5):"—";ink:App.compare.probability<.05?Ui.green:Ui.text}
+            Pair {visible:App.compare.trials>0;Layout.fillWidth:true;label:Ui.t("95% 区间","95% CI");value:Ui.fmt(100*App.compare.statistics.wilsonLow,1)+" – "+Ui.fmt(100*App.compare.statistics.wilsonHigh,1)+" %"}
+            Hint {visible:App.compare.trials>0;text:App.compare.statistics.significant05?Ui.t("单侧检验达到显著水平 (α = 0.05)。","Significant at α = 0.05, one-sided."):Ui.t("尚未达到显著水平 (α = 0.05)。","Not significant at α = 0.05.")}
             Hint {text:Ui.t("预先确定试验次数。反复查看 p 值并提前停止会改变统计解释。","Choose the number of trials before starting. Stopping early based on p changes its interpretation.")}
             RowLayout {
                 Layout.fillWidth:true

@@ -16,6 +16,7 @@ Item {
     readonly property real maxHz:Math.min(96000,.49*(work.rate))
     property string key:App.layouts["6"]?.module||"eq"
     property string presetName:""
+    property bool studying:false
     property int dragging:-1
     property int destination:-1
     readonly property int selected:order.indexOf(key)
@@ -63,13 +64,16 @@ Item {
                 }
                 Txt {text:Ui.t("已启用 ","Enabled ")+work.order.filter(k=>work.cfg[k]).length+" / "+work.order.length;visible:!work.narrow;size:11;color:Ui.muted;Layout.leftMargin:6}
                 Item {Layout.fillWidth:true}
+                Btn {glyph:"activity";active:work.studying;text:work.tight?"":Ui.t("节点分析","Nodes");tip:Ui.t("同步分析处理链的各级信号","Analyze synchronized DSP stages");onClicked:work.studying=!work.studying}
                 Btn {glyph:"layers";text:work.presetName||Ui.t("预设","Presets");Layout.maximumWidth:158;onClicked:work.presetMenu(this)}
                 Btn {glyph:"save";text:work.tight?"":Ui.t("另存预设","Save preset");tip:Ui.t("保存预设…","Save preset…");onClicked:Ui.shell.openDialog("preset")}
                 Btn {glyph:"rotate-ccw";flat:true;tip:Ui.t("恢复默认处理链","Reset DSP");onClicked:{App.resetDsp();work.presetName=""}}
                 Btn {glyph:"file-down";text:work.narrow?"":Ui.t("导出音频","Render");tip:Ui.t("导出音频","Render audio");onClicked:Ui.shell.openDialog("render")}
             }
         }
+        Loader {active:work.studying;visible:active;Layout.fillWidth:true;Layout.fillHeight:true;sourceComponent:Component {NodesPane {}}}
         RowLayout {
+            visible:!work.studying
             Layout.fillWidth:true;Layout.fillHeight:true;spacing:6
             Box {
                 id:rack

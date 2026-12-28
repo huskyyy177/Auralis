@@ -69,6 +69,50 @@ float DotKernel(const float *x,const float *h,int n) {
     for(;i<n;++i)value+=x[i]*h[i];
     return value;
 }
+// The CQT and Morlet kernels have even real and odd imaginary weights.
+// Traverse both sides of the time center, reusing each load for both sums.
+double WaveletKernel(const float *l,const float *r,const float *re,const float *im,int radius) {
+    const hn::ScalableTag<float> d;
+    const int step=int(hn::Lanes(d));
+    auto al=hn::Zero(d),bl=hn::Zero(d),ar=hn::Zero(d),br=hn::Zero(d);
+    int i=1;
+    for(;i+step-1<=radius;i+=step) {
+        auto pr=hn::LoadU(d,re+i),pi=hn::LoadU(d,im+i);
+        const auto x=hn::LoadU(d,l+i),y=hn::Reverse(d,hn::LoadU(d,l-i-step+1));
+        const auto u=hn::LoadU(d,r+i),v=hn::Reverse(d,hn::LoadU(d,r-i-step+1));
+        al=hn::MulAdd(hn::Add(x,y),pr,al);bl=hn::MulAdd(hn::Sub(x,y),pi,bl);
+        ar=hn::MulAdd(hn::Add(u,v),pr,ar);br=hn::MulAdd(hn::Sub(u,v),pi,br);
+    }
+    float a=hn::ReduceSum(d,al)+l[0]*re[0],b=hn::ReduceSum(d,bl);
+    float c=hn::ReduceSum(d,ar)+r[0]*re[0],e=hn::ReduceSum(d,br);
+    for(;i<=radius;++i) {
+        a+=(l[i]+l[-i])*re[i];b+=(l[i]-l[-i])*im[i];
+        c+=(r[i]+r[-i])*re[i];e+=(r[i]-r[-i])*im[i];
+    }
+    return .5*(double(a)*a+double(b)*b+double(c)*c+double(e)*e);
+}
+void DecimateKernel(const float *p,const float *weights,float *out,int n) {
+    const hn::ScalableTag<float> d;
+    const int step=int(hn::Lanes(d));
+    int j=0;
+    for(;j+step<n;j+=step) {
+        const auto *center=p+2*j;
+        hn::Vec<decltype(d)> v,lo,hi,unused;
+        hn::LoadInterleaved2(d,center,v,unused);
+        v=hn::Mul(v,hn::Set(d,.5f));
+        for(int k=1;k<=23;k+=2) {
+            hn::LoadInterleaved2(d,center-k,lo,unused);
+            hn::LoadInterleaved2(d,center+k,hi,unused);
+            v=hn::MulAdd(hn::Set(d,weights[k/2]),hn::Add(lo,hi),v);
+        }
+        hn::StoreU(v,d,out+j);
+    }
+    for(;j<n;++j) {
+        float v=.5f*p[2*j];
+        for(int k=1;k<=23;k+=2)v+=weights[k/2]*(p[2*j-k]+p[2*j+k]);
+        out[j]=v;
+    }
+}
 void AccumulateKernel(const float *x,const float *h,float *sum,int count) {
     const hn::ScalableTag<float> d;
     const int step=int(hn::Lanes(d));
@@ -113,6 +157,14 @@ void magnitudeBins(const float *p,float *out,int n,float norm){HWY_DYNAMIC_DISPA
 HWY_EXPORT(WindowKernel);
 HWY_EXPORT(OutputKernel);
 HWY_EXPORT(DotKernel);
+HWY_EXPORT(WaveletKernel);
+HWY_EXPORT(DecimateKernel);
+double waveletPower(const float *l,const float *r,const float *re,const float *im,int radius){
+    return HWY_DYNAMIC_DISPATCH(WaveletKernel)(l,r,re,im,radius);
+}
+void decimateHalf(const float *p,const float *w,float *out,int count){
+    HWY_DYNAMIC_DISPATCH(DecimateKernel)(p,w,out,count);
+}
 HWY_EXPORT(AccumulateKernel);
 float dotSamples(const float *x,const float *h,int n) {return HWY_DYNAMIC_DISPATCH(DotKernel)(x,h,n);}
 void accumulateBins(const float *x,const float *h,float *sum,int n) {HWY_DYNAMIC_DISPATCH(AccumulateKernel)(x,h,sum,n);}

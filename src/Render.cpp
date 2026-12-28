@@ -1,9 +1,60 @@
 #include "Dsp.h"
+#include "Alignment.h"
+#include "Acoustics.h"
 #include "Encoder.h"
 #include "Dsd.h"
 #include <SoundTouch.h>
 
 namespace audio {
+namespace {
+bool waveHeader(QSaveFile &out,int rate,int width,quint32 bytes,int ch=2) {
+    QDataStream s(&out);
+    s.setByteOrder(QDataStream::LittleEndian);
+    s.writeRawData("RIFF",4);s<<quint32(36+bytes);
+    s.writeRawData("WAVEfmt ",8);s<<quint32(16)<<quint16(width==4?3:1)<<quint16(ch)
+        <<quint32(rate)<<quint32(rate*ch*width)<<quint16(ch*width)<<quint16(width*8);
+    s.writeRawData("data",4);s<<bytes;
+    return s.status()==QDataStream::Ok;
+}
+}
+bool floatWave(const QString &path,int rate,int channels,const Samples &samples) {
+    if(samples.empty() || (channels!=1 && channels!=2) || samples.size()%channels ||
+       samples.size()>(4294967295ULL-36)/4 || rate<=0)return false;
+    const auto bytes=quint32(samples.size()*sizeof(float));
+    QSaveFile out(path);
+    return out.open(QIODevice::WriteOnly) && waveHeader(out,rate,4,bytes,channels)
+        && out.write(reinterpret_cast<const char*>(samples.data()),bytes)==bytes && out.commit();
+}
+RenderResult renderComparison(const Map &a,const Map &b,const Map &result,const QString &branch,
+                             const QString &path,const JobPtr &job) {
+    try {
+        const auto frames=result.value("comparedFrames").toLongLong();
+        const int rate=integer(result,"rate");
+        if(frames<=0 || rate<8000 || rate>192000 || isLive(a) || isLive(b))return {"No measured overlap"};
+        if(frames>(4294967295LL-36)/8)return {"RIFF > 4 GiB"};
+        for(const auto &track:{a,b})if(isFile(track) && QFileInfo(str(track,"path"))==QFileInfo(path))
+            return {"Choose a destination different from the comparison inputs"};
+        AlignedPair pair(result,number(result,"begin"),number(result,"gainA"),number(result,"gainB"));
+        if(!pair.open(a,b,[job]{return job->stop();}))return {pair.error().isEmpty()?QString("Cannot open A/B"):pair.error()};
+        QSaveFile out(path);
+        if(!out.open(QIODevice::WriteOnly) || !waveHeader(out,rate,4,quint32(frames*8)))return {out.errorString()};
+        Samples x(8192),y(8192),delta(8192);
+        const auto &pcm=branch=="alignedA"?x:branch=="alignedB"?y:delta;
+        qint64 done=0;
+        while(done<frames && !job->checkpoint()) {
+            const auto need=int(std::min<qint64>(4096,frames-done));
+            const auto got=pair.read(x.data(),y.data(),delta.data(),need);
+            if(got!=need)return {"Input changed or ended before the measured overlap"};
+            if(out.write(reinterpret_cast<const char*>(pcm.data()),8*got)!=8*got)return {out.errorString()};
+            done+=got;job->percent=int(done*99/frames);
+        }
+        if(job->stop())return {"Cancelled"};
+        if(!pair.error().isEmpty())return {pair.error()};
+        if(!out.commit())return {out.errorString()};
+        return {{},done};
+    } catch(const std::exception &e) {return {QString::fromUtf8(e.what())};}
+}
+
 RenderResult renderAudio(const Map &t,const QString &path,double begin,double end,const Map &config,
                          int rate,int bits,bool dither,const JobPtr &job) {
     RenderResult result;
@@ -34,13 +85,7 @@ RenderResult renderAudio(const Map &t,const QString &path,double begin,double en
     }
     QSaveFile out(path);
     if(!out.open(QIODevice::WriteOnly)) return {out.errorString()};
-    auto header=[&](quint32 bytes) {
-        QDataStream s(&out); s.setByteOrder(QDataStream::LittleEndian);
-        s.writeRawData("RIFF",4); s<<quint32(36+bytes); s.writeRawData("WAVEfmt ",8); s<<quint32(16)<<quint16(fp?3:1)<<quint16(2)
-            <<quint32(rate)<<quint32(rate*2*width)<<quint16(2*width)<<quint16(width*8);
-        s.writeRawData("data",4); s<<bytes;
-        return s.status()==QDataStream::Ok;
-    };
+    auto header=[&](quint32 bytes){return waveHeader(out,rate,width,bytes);};
     std::unique_ptr<Encoder> encoder;
     if(name=="wav") {
         if(!header(0)) return {out.errorString()};
@@ -56,6 +101,7 @@ RenderResult renderAudio(const Map &t,const QString &path,double begin,double en
     auto write=[&](float *pcm,int n) {
         if(!encoder && out.pos()+qint64(n)*2*width>4294967295LL) { result.error="RIFF > 4 GiB"; return false; }
         dsp.process(pcm,n,begin+automationFrame*speed/rate,speed);
+        if(!automationFrame)toSkip=toFlush=dsp.latency();
         automationFrame+=n;
         if(!dsp.error().isEmpty()) {result.error=dsp.error();return false;}
         const int discard=std::min(toSkip,n);

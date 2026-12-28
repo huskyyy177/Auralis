@@ -125,7 +125,7 @@ Rectangle {
                 Txt {text:Ui.jobName(App.job.type)+(App.job.total?" "+App.job.number+"/"+App.job.total:"");size:11;color:Ui.accent}
                 Rectangle {Layout.preferredWidth:78;Layout.preferredHeight:4;radius:2;color:Ui.rim;Rectangle{height:4;radius:2;width:parent.width*(App.job.progress||0)/100;color:Ui.accent}}
                 Txt {text:(App.job.progress||0)+"%";numeric:true;size:10}
-                Btn {glyph:App.job.paused?"play":"pause";iconSize:12;implicitWidth:21;implicitHeight:19;flat:true;tip:Ui.t("暂停 / 继续任务","Pause / resume job");onClicked:App.pauseJob()}
+                Btn {visible:App.job.type!=="sweep";glyph:App.job.paused?"play":"pause";iconSize:12;implicitWidth:21;implicitHeight:19;flat:true;tip:Ui.t("暂停 / 继续任务","Pause / resume job");onClicked:App.pauseJob()}
                 Btn {glyph:"x";iconSize:12;implicitWidth:21;implicitHeight:19;flat:true;tip:Ui.t("取消任务","Cancel job");onClicked:App.cancelJob()}
             }
             Txt {visible:App.library.importing;text:App.library.importPercent<0?Ui.t("正在扫描…","Scanning…"):Ui.t("写入媒体库 ","Indexing ")+App.library.importPercent+"%";color:Ui.amber;size:11}

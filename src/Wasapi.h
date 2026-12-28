@@ -43,7 +43,7 @@ public:
     void stop(bool reset);
     bool write(const float *pcm,int frames,int channels,bool dither);
     bool writeWords(const int32_t *pcm,int frames);
-    int capture(Samples &block);
+    int capture(Samples &block,bool *discontinuous=nullptr);
 private:
     struct State;
     std::unique_ptr<State> d;

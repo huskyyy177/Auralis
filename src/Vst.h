@@ -17,10 +17,15 @@ public:
     void process(float *pcm,int frames,int channels,double seconds,double step);
     QString error() const;
     int latency() const;
+    Map status() const;
     const QString &key() const;
     QByteArray save();
 private:
     struct State;
-    std::unique_ptr<State> d;
+    struct Runtime;
+    std::shared_ptr<State> d;
+    std::unique_ptr<Runtime> live;
+    void recover();
+    void adopt();
 };
 }

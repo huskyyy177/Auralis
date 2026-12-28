@@ -5,7 +5,7 @@ import Auralis
 
 Sheet {
     id:manual;objectName:"guideBook"
-    heading:Ui.t("工作站手册","User guide")+"    ·    Auralis"
+    heading:Ui.t("工作站手册","User guide")+"    ·    "+Qt.application.name
     glyph:"book-open"
     width:Math.min(974,Overlay.overlay.width-44)
     height:Math.min(720,Overlay.overlay.height-42)
@@ -16,7 +16,7 @@ Sheet {
         return sections.filter(page=>!term || page.all.includes(term))
     }
     readonly property var entry:sections[current]||({})
-    readonly property var glyphs:["headphones","library","list-music","speaker","activity","chart-area","shield-check","arrow-left-right","sliders-vertical","mic","ruler","file-down","keyboard","cpu","scan-search","disc-3"]
+    readonly property var glyphs:["headphones","library","list-music","speaker","activity","chart-area","shield-check","monitor-speaker","arrow-left-right","sliders-vertical","mic","ruler","waves","file-down","keyboard","cpu"/*@full*/,"scan-search","network"/*@end*/,"refresh-cw","disc-3"]
     function read() {
         const data=App.guide(Ui.en).replace(/\r/g,"").split(/\n## /).slice(1)
         sections=data.map((part,i)=>{

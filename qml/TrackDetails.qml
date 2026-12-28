@@ -157,7 +157,7 @@ Sheet {
         RowLayout {
             Layout.fillWidth:true
             Btn {text:Ui.t("打开目录","Show in folder");glyph:"folder-open";flat:true;onClicked:App.reveal(sheet.track.path)}
-            Btn {flat:true;glyph:"scan-search";text:Ui.t("声音标签","AI labels");tip:Ui.t("声音标签","AI labels");onClicked:{sheet.close();Ui.shell.openAi(sheet.track,6)}}
+            /*@full*/Btn {flat:true;glyph:"scan-search";text:Ui.t("声音标签","AI labels");tip:Ui.t("声音标签","AI labels");onClicked:{sheet.close();Ui.shell.openAi(sheet.track,6)}}/*@end*/
             Item {Layout.fillWidth:true}
             Btn {text:Ui.t("编辑标签","Edit tags");glyph:"tags";visible:!sheet.track.cue && !sheet.track.sacdTrack;onClicked:{sheet.close();Ui.shell.openDialog("tags",{entry:sheet.track,ids:[sheet.track.id]})}}
             Btn {text:Ui.t("导出 JSON","Export JSON");glyph:"file-json";onClicked:Ui.shell.saveAs("metadata","json",{id:sheet.track.id,title:sheet.track.title})}

@@ -6,6 +6,9 @@
 namespace audio {
 class Studio final:public QObject {
     Q_OBJECT
+#ifndef AURALIS_LITE
+    friend class Control;
+#endif
     Q_PROPERTY(audio::Catalog* library READ library CONSTANT)
     Q_PROPERTY(int dsdMode READ dsdMode NOTIFY prefsChanged)
     Q_PROPERTY(QVariantMap prefs READ prefs NOTIFY prefsChanged)
@@ -37,6 +40,7 @@ class Studio final:public QObject {
     Q_PROPERTY(double to READ to NOTIFY selectionChanged)
     Q_PROPERTY(QVariantMap meters READ meters NOTIFY metersChanged)
     Q_PROPERTY(QVariantMap report READ report NOTIFY reportChanged)
+    Q_PROPERTY(QVariantMap spatial READ spatial NOTIFY reportChanged)
     Q_PROPERTY(QVariantMap region READ region NOTIFY regionChanged)
     Q_PROPERTY(QVariantMap details READ details NOTIFY reportChanged)
     Q_PROPERTY(QVariantMap baseline READ baseline NOTIFY baselineChanged)
@@ -46,6 +50,11 @@ class Studio final:public QObject {
     Q_PROPERTY(QVariantMap filePlan READ filePlan NOTIFY filePlanChanged)
     Q_PROPERTY(QVariantMap compare READ compare NOTIFY compareChanged)
     Q_PROPERTY(QVariantMap measurement READ measurement NOTIFY measurementChanged)
+    Q_PROPERTY(QVariantMap nodes READ nodes NOTIFY nodesChanged)
+    Q_PROPERTY(QVariantList extensions READ analyzers NOTIFY analyzersChanged)
+    Q_PROPERTY(QVariantMap extension READ extension NOTIFY extensionChanged)
+    Q_PROPERTY(QStringList nodeKeys READ nodeKeys NOTIFY dspChanged)
+    Q_PROPERTY(bool canUndoEq READ canUndoEq NOTIFY dspChanged)
     Q_PROPERTY(QVariantMap layouts READ layouts NOTIFY layoutChanged)
     Q_PROPERTY(QStringList presets READ presets NOTIFY presetsChanged)
     Q_PROPERTY(QVariantMap diagnostics READ diagnostics NOTIFY deviceChanged)
@@ -93,6 +102,7 @@ public:
     double from() const {return m_from;}
     double to() const {return m_to;}
     Map meters() const {return live && !blind()?live->values:Map{};}
+    Map spatial() const {return full?full->spatial:Map{};}
     Map report() const {return full?full->stats:Map{};}
     Map region() const {return selected?selected->stats:Map{};}
     Map analysisOptions() const;
@@ -113,6 +123,16 @@ public:
     Q_INVOKABLE void applyFiles(int revision);
     Map compare() const;
     Map measurement() const {return m_measurement;}
+    Q_INVOKABLE QVariantMap sweepInfo(const QVariantMap &options) const;
+    Map nodes() const {auto copy=m_nodes;if(!copy.isEmpty())copy["stale"]=nodeSettings!=m_dsp;return copy;}
+    QStringList nodeKeys() const {return activeNodes(m_dsp);}
+    List analyzers() const {return installed;}
+    Map extension() const {return m_extension;}
+    Q_INVOKABLE QVariantMap inspectAnalyzer(const QString &manifest) const;
+    Q_INVOKABLE void registerAnalyzer(const QVariantMap &manifest);
+    Q_INVOKABLE void unregisterAnalyzer(const QString &uid);
+    Q_INVOKABLE void openSdk();
+    Q_INVOKABLE QVariantMap runAnalyzer(const QString &uid,const QVariantMap &settings);
     Map layouts() const {return m_layouts;}
     QStringList presets() const {return dspPresets.keys();}
     Map diagnostics() const;
@@ -203,6 +223,10 @@ public:
     Q_INVOKABLE void blindAction(const QString &action);
     Q_INVOKABLE void leaveCompare();
     Q_INVOKABLE void measure(const QVariantMap &options);
+    Q_INVOKABLE void runNodes(const QVariantMap &options);
+    Q_INVOKABLE void fitResponse(const QString &url,const QString &targetUrl,const QVariantMap &settings);
+    Q_INVOKABLE bool applyCorrection(bool undo);
+    bool canUndoEq() const {return !priorEq.isEmpty();}
     Q_INVOKABLE void exportFile(const QString &path,const QString &type,const QVariantMap &options);
     Q_INVOKABLE void importFile(const QString &path,const QString &type);
     Q_INVOKABLE QString filePath(const QString &url) const {return asPath(url);}
@@ -234,9 +258,14 @@ signals:
     void baselineChanged();
     void regionChanged();
     void jobChanged();
+    void jobFinished(QVariantMap summary);
+    void batchItemReady(QString id,QVariantMap metrics);
     void filePlanChanged();
     void compareChanged();
     void measurementChanged();
+    void nodesChanged();
+    void extensionChanged();
+    void analyzersChanged();
     void layoutChanged();
     void presetsChanged();
     void zoomChanged();
@@ -244,6 +273,7 @@ signals:
     void message(QString text);
     void requestPage(int page);
     void requestSettings();
+    void issueRecorded(QString source,QString kind,int code);
     void projectLoaded();
 private:
     QString directory;
@@ -256,6 +286,7 @@ private:
     bool m_loop=false,started=false;
     List lists,m_queue,m_history,m_lyrics,m_outputs,m_inputs,m_testSignals;
     Map m_current,m_prefs,m_dsp,m_generator,m_layouts,dspPresets,annotations,m_device,m_task,m_measurement;
+    std::shared_ptr<Samples> measuredImpulse;
     LivePtr live,staged;
     int stageSerial=0;
     double stagedDuration=8.;
@@ -265,6 +296,10 @@ private:
     DiffPtr diff;
     Samples response;
     Map slotA,slotB,lastCompare,savedTransport,m_baseline;
+    Map priorEq,m_nodes,nodeSettings,m_extension;
+    List installed;
+    void readAnalyzers();
+    void saveAnalyzers();
     QString audible="A";
     bool compareOn=false,roundActive=false;
     int hidden=0,correct=0,trials=0;

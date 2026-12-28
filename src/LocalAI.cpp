@@ -110,31 +110,19 @@ LocalAI::LocalAI(Catalog &catalog,const QString &directory):library(catalog),roo
         status["busy"]=false;status["paused"]=false;
         status["progress"]=cancelled || data.contains("error")?0:100;
         status["cancelled"]=cancelled;
-        for(auto k:{"error","backend","fallback","ms","indexed","mertCount","total","skipped","detail","processed","audioBackend","textBackend"})
+        for(auto k:{"error","backend","fallback","ms","indexed","mertCount","total","skipped","detail","processed","audioBackend","textBackend","resources"})
             if(data.contains(k))status[k]=data[k];
-        if(!cancelled && !data.contains("error")) {
-            const bool music=flag(status,"mert");
-            const auto operation=str(status,"operation");
-            if(data.contains("results")) {
-                ranked=data.value("results").toList();
-                auto key=operation=="terms"?"terms":music?"mert":"clap";
-                lastSearch[key]=Map{{"id",str(status,"id")},{"query",str(status,"query")},{"hits",ranked}};
-            } else if(operation=="clearIndex" || operation=="index") {
-                lastSearch.remove(music?"mert":"clap");
-                if(!music)lastSearch.remove("terms");
-            }
-        }
-        if(data.contains("stems"))stems=data;
-        if(!cancelled && data.contains("hints"))labels=data["hints"].toMap();
-        if(!cancelled && data.contains("speech")){transcript=data["speech"].toMap();emit draftChanged();}
-        if(!cancelled && data.contains("voice"))f0=data.value("voice").value<VocalPtr>();
-        if(!cancelled && data.contains("notes"))noteEvents=data.value("notes").value<NotePtr>();
+        status["active"]=false;
+        if(!cancelled && !data.contains("error"))publish(data);
+        remember(status,cancelled?Map{}:data);
+        QTimer::singleShot(0,this,&LocalAI::dispatch);
         if(cancelled || data.contains("error"))refreshCount();
         emit changed();emit resultsChanged();
     });
 }
 LocalAI::~LocalAI() {
-    if(job)job->cancelled=true;
+    if(job){job->cancelled=true;job->paused=false;}
+    worker.start([this]{runner.reset();});
     worker.waitForDone();
 }
 void LocalAI::cancel(){if(job){job->cancelled=true;job->paused=false;}}
@@ -179,6 +167,15 @@ bool saveFeatures(const QString &url,const VocalPtr &voice,const NotePtr &notes,
 }
 bool LocalAI::exportVoice(const QString &url) const {return saveFeatures(url,f0,{},false);}
 bool LocalAI::exportNotes(const QString &url,bool midi) const {return saveFeatures(url,{},noteEvents,midi);}
+bool LocalAI::saveResult(const Map &data,const QString &path,const QString &format) {
+    try {
+        if(data.contains("speech")) {
+            const auto body=captionText(data.value("speech").toMap().value("segments").toList(),format);
+            return !body.isEmpty() && writeBytes(path,body.toUtf8());
+        }
+        return saveFeatures(path,data.value("voice").value<VocalPtr>(),data.value("notes").value<NotePtr>(),format=="mid");
+    } catch(...) {return false;}
+}
 void LocalAI::saveAnalysis(const QString &url,const QString &kind,bool midi) {
     // Keep immutable references alive when the user starts another inference.
     const auto voice=kind=="voice"?f0:VocalPtr{};
@@ -212,21 +209,132 @@ void LocalAI::refreshCount() {
         return counts;
     }));
 }
-void LocalAI::run(const QString &operation,const Map &options) {
-    if(job || !QStringList{"terms","similar","index","separate","notes","voice","speech","tags","clearIndex"}.contains(operation))return;
+void LocalAI::publish(const Map &data) {
+    {
+        const bool music=flag(status,"mert");
+        const auto operation=str(status,"operation");
+        if(data.contains("results")) {
+            ranked=data.value("results").toList();
+            auto key=operation=="terms"?"terms":music?"mert":"clap";
+            lastSearch[key]=Map{{"id",str(status,"id")},{"query",str(status,"query")},{"hits",ranked}};
+        } else if(operation=="clearIndex" || operation=="index") {
+            lastSearch.remove(music?"mert":"clap");
+            if(!music)lastSearch.remove("terms");
+        }
+    }
+    if(data.contains("stems"))stems=data;
+    if(data.contains("hints"))labels=data["hints"].toMap();
+    if(data.contains("speech")){transcript=data["speech"].toMap();emit draftChanged();}
+    if(data.contains("voice"))f0=data.value("voice").value<VocalPtr>();
+    if(data.contains("notes"))noteEvents=data.value("notes").value<NotePtr>();
+}
+List LocalAI::queued() const {
+    List rows;
+    for(const auto &item:waiting)rows.append(item.summary);
+    return rows;
+}
+List LocalAI::recent() const {
+    List rows;
+    for(const auto &item:history)rows.append(item.summary);
+    return rows;
+}
+Map LocalAI::result(const QString &ticket,const QString &operation) const {
+    for(const auto &item:history) {
+        if(str(item.summary,"operation")!=operation || (!ticket.isEmpty() && str(item.summary,"ticket")!=ticket))continue;
+        if(!flag(item.summary,"cancelled") && !item.summary.contains("error"))
+            return {{"summary",item.summary},{"data",item.parameters}};
+        if(!ticket.isEmpty())return {};
+    }
+    return {};
+}
+void LocalAI::remember(Map summary,Map data) {
+    summary["active"]=false;summary["busy"]=false;summary["queued"]=false;summary["paused"]=false;
+    summary["type"]="ai";
+    history.prepend(Request{summary,std::move(data)});
+    while(history.size()>10)history.removeLast();
+    emit completed(summary);emit queueChanged();
+}
+bool LocalAI::recall(const QString &ticket) {
+    if(job)return false;
+    for(const auto &item:std::as_const(history))if(str(item.summary,"ticket")==ticket) {
+        if(flag(item.summary,"cancelled") || item.summary.contains("error"))return false;
+        auto current=status;
+        status=item.summary;
+        for(auto key:{"total","indexed","mertCount"})status[key]=current.value(key);
+        publish(item.parameters);emit changed();emit resultsChanged();return true;
+    }
+    return false;
+}
+bool LocalAI::manage(const QString &ticket,const QString &action) {
+    if(ticket.isEmpty())return false;
+    if(job && str(status,"ticket")==ticket) {
+        if(action=="cancel")cancel();
+        else if(action=="pause" || action=="resume") {
+            if(job->stop())return false;
+            job->paused=action=="pause";status["paused"]=job->paused.load();emit changed();
+        } else return false;
+        return true;
+    }
+    for(int i=0;i<waiting.size();++i)if(str(waiting.at(i).summary,"ticket")==ticket) {
+        if(action=="cancel") {
+            auto summary=waiting.takeAt(i).summary;
+            summary["cancelled"]=true;remember(summary,{});
+        } else if(action=="pause" || action=="resume")waiting[i].summary["paused"]=action=="pause";
+        else if(action=="prioritize") {
+            auto item=waiting.takeAt(i);item.summary["priority"]=2;waiting.prepend(item);
+        } else return false;
+        emit queueChanged();dispatch();return true;
+    }
+    return false;
+}
+Map LocalAI::run(const QString &operation,const Map &options) {
+    auto reject=[&](QString reason){emit rejected(reason);return Map{{"error",reason}};};
+    if(!QStringList{"terms","similar","index","separate","notes","voice","speech","tags","clearIndex"}.contains(operation))return reject("AI · unknown operation");
+    if(waiting.size()>=24)return reject("AI · queue full (24)");
+    if((job || !waiting.isEmpty()) && !flag(options,"queue",true))return reject("AI · worker busy");
+    const auto target=str(options,"id"),query=str(options,"query").trimmed();
+    auto track=library.entry(target);
+    if(operation=="terms" && query.isEmpty())return reject("AI · missing text query");
+    if(operation!="terms" && operation!="index" && operation!="clearIndex" && (!isFile(track) || flag(track,"missing")))
+        return reject("AI · missing local track");
+    if(operation=="separate" && !QFileInfo(asPath(str(options,"folder"))).isDir())return reject("AI · choose an output folder");
+    const auto ticket=newId();
+    Map overview{{"type","ai"},{"ticket",ticket},{"operation",operation},{"id",target},{"title",str(track,"title")},
+        {"query",query},{"priority",std::clamp(integer(options,"priority",operation=="index"?0:1),0,2)},
+        {"queued",true},{"paused",false},{"progress",0},{"active",true},{"compute",integer(options,"compute")},
+        {"roformer",flag(options,"roformer")},{"mert",flag(options,"mert")}};
+    int at=0;
+    while(at<waiting.size() && integer(waiting.at(at).summary,"priority")>=integer(overview,"priority"))++at;
+    waiting.insert(at,Request{overview,options});
+    emit queueChanged();
+    dispatch();
+    if(str(status,"ticket")==ticket)return status;
+    return overview;
+}
+void LocalAI::dispatch() {
+    if(job)return;
+    qsizetype next=0;
+    while(next<waiting.size() && flag(waiting.at(next).summary,"paused"))++next;
+    if(next==waiting.size())return;
+    auto request=waiting.takeAt(next);
+    const auto operation=str(request.summary,"operation");
+    const auto options=request.parameters;
     const auto query=str(options,"query").trimmed();
     auto target=str(options,"id");
     auto track=library.entry(target);
     const bool single=operation=="separate" || operation=="notes" || operation=="voice" || operation=="speech" || operation=="tags";
     const bool music=!single && operation!="terms" && flag(options,"mert");
     if(single)setDsdOptions(track,options);
-    if(operation=="terms" && query.isEmpty())return;
     if((single || operation=="similar") && (!isFile(track) || flag(track,"missing"))) {
-        status["error"]="AI · missing local track";emit changed();return;
+        request.summary["error"]="AI · source no longer available";
+        remember(request.summary,{});
+        QTimer::singleShot(0,this,&LocalAI::dispatch);
+        return;
     }
+
     ++countVersion;
     auto catalog=single?QMap<QString,Map>{}:library.snapshot();
-    const int compute=std::clamp(integer(options,"compute"),0,2);
+    const int compute=std::clamp(integer(options,"compute"),0,3);
     if(operation=="tags")labels.clear();
     if(operation=="voice")f0.reset();
     if(operation=="notes")noteEvents.reset();
@@ -234,8 +342,12 @@ void LocalAI::run(const QString &operation,const Map &options) {
     if(operation=="terms" || operation=="similar" || operation=="clearIndex")ranked.clear();
     emit resultsChanged();
     job=std::make_shared<Job>();timer.start();idle.stop();
-    auto saved=status;status={{"busy",true},{"operation",operation},{"progress",0},{"indexed",saved.value("indexed",0)},
-        {"mert",music},{"mertCount",saved.value("mertCount",0)},{"total",saved.value("total",int(catalog.size()))},{"id",target},{"title",str(track,"title")},{"query",query}};
+    const auto saved=status;
+    status=request.summary;
+    status["busy"]=true;status["active"]=true;status["queued"]=false;status["mert"]=music;
+    for(auto key:{"total","indexed","mertCount"})status[key]=saved.value(key,0);
+    if(!single)status["total"]=int(catalog.size());
+    emit queueChanged();
     emit changed();
     watcher.setFuture(QtConcurrent::run(&worker,[this,work=job,operation,catalog=std::move(catalog),options,target,track,compute,query,music]() {
         QElapsedTimer clock;clock.start();
@@ -248,7 +360,7 @@ void LocalAI::run(const QString &operation,const Map &options) {
             if(!runner || compute!=pref) {
                 runner.reset();runner=std::make_unique<Inference>(compute);pref=compute;
             }
-            runner->prepare(operation,operation=="separate"?flag(options,"roformer"):music);
+            runner->prepare(operation,operation=="separate"?flag(options,"roformer"):music,options,work);
             if(operation=="tags") {
                 auto hints=runner->hints(track,work);
                 if(!hints.isEmpty()){result["audioBackend"]=hints.take("audioBackend");result["hints"]=hints;}
@@ -305,6 +417,7 @@ void LocalAI::run(const QString &operation,const Map &options) {
             }
             if(!runner->fallback().isEmpty())result["fallback"]=runner->fallback();
             result["backend"]=runner->backend();
+            result["resources"]=runner->resources();
         } catch(const std::exception &e) {result["error"]=QString::fromUtf8(e.what()).left(700);}
         catch(...) {result["error"]="ONNX Runtime";}
         result["ms"]=clock.elapsed();

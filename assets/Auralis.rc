@@ -1,8 +1,8 @@
 #include <windows.h>
 IDI_ICON1 ICON "Auralis.ico"
 1 VERSIONINFO
-FILEVERSION 1,1,0,0
-PRODUCTVERSION 1,1,0,0
+FILEVERSION 1,2,0,0
+PRODUCTVERSION 1,2,0,0
 FILEOS VOS_NT_WINDOWS32
 FILETYPE VFT_APP
 BEGIN
@@ -10,12 +10,19 @@ BEGIN
   BEGIN
     BLOCK "040904B0"
     BEGIN
+      VALUE "FileVersion", "1.2.0"
+#ifdef AURALIS_LITE
+      VALUE "FileDescription", "Auralis Lite Audio Workstation"
+      VALUE "InternalName", "AuralisLite"
+      VALUE "OriginalFilename", "AuralisLite.exe"
+      VALUE "ProductName", "Auralis Lite"
+#else
       VALUE "FileDescription", "Auralis Audio Workstation"
-      VALUE "FileVersion", "1.1.0"
       VALUE "InternalName", "Auralis"
       VALUE "OriginalFilename", "Auralis.exe"
       VALUE "ProductName", "Auralis"
-      VALUE "ProductVersion", "1.1.0"
+#endif
+      VALUE "ProductVersion", "1.2.0"
     END
   END
   BLOCK "VarFileInfo"

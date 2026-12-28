@@ -1,4 +1,5 @@
 #include "Analysis.h"
+#include "Spatial.h"
 #include <numeric>
 #include <bit>
 namespace audio {
@@ -254,6 +255,8 @@ Report analyze(const Map &track,const Map &settings,const JobPtr &job) {
     d.wave.reserve(65536); d.histogram.resize(257);
     const bool mono=integer(track,"channels")==1;
     const int measured=mode?1:(mono?1:channels);
+    std::unique_ptr<SpatialAnalysis> spatial;
+    if(measured>=2)spatial=std::make_unique<SpatialAnalysis>(measured,d.rate,track,expected,d.begin,flag(settings,"ambix"));
     Loudness meter(d.rate,measured,false,true,str(track,"layout"));
     std::array<DrChannel,24> dr;
     int drFrame=0;
@@ -309,6 +312,7 @@ Report analyze(const Map &track,const Map &settings,const JobPtr &job) {
     while(remain>0 && !job->checkpoint()) {
         int got=source.read(pcm.data(),int(std::min<qint64>({8192,remain,chunk-chunkFrames})));
         if(got<=0) break;
+        if(spatial)spatial->feed(pcm.data(),got);
         for(int i=0;i<got;++i) {
             auto *p=pcm.data()+i*channels;
             float l=p[0],r=p[1];
@@ -409,6 +413,13 @@ Report analyze(const Map &track,const Map &settings,const JobPtr &job) {
     s["drBlocks"]=int(dr[0].energies.size());
     s["drMethod"]="Auralis 3s / top 20% / second peak / sine RMS v1";
     if(drCount) {s["drMeter"]=drSum/drCount;s["drChannels"]=drCount;}
+    if(spatial) {
+        d.spatial=spatial->finish();
+        const auto placement=d.spatial.value("speakerChannels").toList();
+        for(int i=0;i<placement.size() && i<channelInfo.size();++i) {
+            auto channel=channelInfo[i].toMap();channel["name"]=placement[i].toMap()["name"];channelInfo[i]=channel;
+        }
+    }
     s["channelInfo"]=channelInfo;
     if(firstL.size()>8) {
         int lag=0;
@@ -467,7 +478,7 @@ void Analysis::pyramid() {
 }
 Map Analysis::summary() const {
     return {{"title",track.value("title")},{"path",track.value("path")},{"format",track.value("format")},{"bits",track.value("bits")},
-     {"track",track},{"options",options},{"metrics",stats},{"silence",silence},{"clipping",clips},{"beats",beats},
+     {"track",track},{"options",options},{"metrics",stats},{"spatialAnalysis",spatial},{"silence",silence},{"clipping",clips},{"beats",beats},
      {"chords",chords},{"sections",sections},{"onsets",onsets},{"rms",arrayValues(rms)},{"psr",arrayValues(psr)},{"pitch",arrayValues(pitch)}};
 }
 }

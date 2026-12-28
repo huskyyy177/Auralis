@@ -7,7 +7,7 @@
 
 namespace audio {
 struct Playback {
-    Map track, next, b, settings, dsp;
+    Map track, next, b, settings, dsp, alignment;
     int dsdMode=0;
     double position=0, loopA=-1,loopB=-1, offsetB=0;
     double gain=1,nextGain=1,gainB=1;
@@ -28,6 +28,7 @@ public:
     void setLevel(double db,bool mute);
     void select(int mode);
     TapBus bus;
+    std::atomic_int meterNode=-1;
 signals:
     void state(int serial, QVariantMap info);
     void advanced(int serial,QString id);

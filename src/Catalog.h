@@ -76,6 +76,7 @@ signals:
     void rootsChanged();
     void searchesChanged();
     void imported(QStringList ids,int action);
+    void importFinished(int action,QStringList ids,QString error,bool cancelled);
     void updated(QString id);
     void metricsStored();
     void warning(QString error);

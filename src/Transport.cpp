@@ -26,7 +26,7 @@ void Studio::openFiles(const List &urls,int action) {
 }
 void Studio::openPath(const QString &file,int action) {openFiles(List{file},action);}
 void Studio::receiveTracks(const QStringList &ids,int action) {
-    if(action==0) return;
+    if(action==0 || action==90) return;
     List q; q.reserve(ids.size());
     for(const auto &uid:ids) {auto t=m_library.entry(uid);if(!t.isEmpty())q.append(t);}
     insertQueue(q,action);
@@ -62,7 +62,7 @@ void Studio::insertQueue(const List &items,int action) {
     if(action==5 || action==6) {setSlot(action-5,items.first().toMap());return;}
     if(action==7) {clearQueue();action=4;}
     int row=int(m_queue.size());
-    if(action==2 || action==4) {
+    if(action==2 || action==4 || action==8) {
         if(items.size()==1) {
             auto uid=str(items.first().toMap(),"id");
             for(int i=0;i<m_queue.size();++i) if(str(m_queue.at(i).toMap(),"id")==uid) {choose(i,action==2 || (action==4 && flag(m_prefs,"autoplay")));return;}
@@ -86,7 +86,7 @@ void Studio::insertQueue(const List &items,int action) {
         }
     } else m_queue+=items;
     syncList();emit queueChanged();scheduleSave();
-    if(action==2 || action==4 || m_index<0) choose(row,action==2 || (action==4 && flag(m_prefs,"autoplay")));
+    if(action==2 || action==4 || action==8 || m_index<0) choose(row,action==2 || (action==4 && flag(m_prefs,"autoplay")));
     else {
         planNext();
         emit message(action==3 ? trText("已插到下一首","Queued next") : trText("已加入队列","Added to queue")+QString(" · %1").arg(items.size()));
@@ -179,6 +179,8 @@ void Studio::refreshCurrent() {
     if(previewJob) previewJob->cancelled=true;
     if(zoomJob) zoomJob->cancelled=true;
     ++meterRevision;live.reset();full.reset();selected.reset();zoomSamples={};refine(0.,0.);
+    m_nodes.clear();nodeSettings.clear();emit nodesChanged();
+    m_extension.clear();emit extensionChanged();
     if(number(m_prefs,"low")>=safeRate(m_current)*.5 || number(m_prefs,"high")>safeRate(m_current)*.5) {
         m_prefs["low"]=0.;m_prefs["high"]=0.;emit prefsChanged();
     }
@@ -228,6 +230,7 @@ double Studio::gainFor(const Map &t) const {
     return trackGain(t,m_prefs,t.value("metrics").toMap());
 }
 void Studio::startEngine() {
+    if(taskType=="sweep"){cancelJob();return;}
     if(m_current.isEmpty()) return;
     previewTimer.stop();if(previewJob) previewJob->cancelled=true;
     if(m_loop && (m_position<m_a || m_position>=m_b)) m_position=m_a;
@@ -239,9 +242,18 @@ void Studio::startEngine() {
     if(compareOn) {
         p.track=slotA;p.b=slotB;
         p.offsetB=number(lastCompare,"offset");
+        p.alignment=lastCompare;
+        for(auto key:{"response","perception","intervals","thirdOctaves","peaq"})p.alignment.remove(key);
         p.gain=amp(number(lastCompare,"gainA"));p.gainB=amp(number(lastCompare,"gainB"));
-        if(p.position<std::max(0.,-p.offsetB)) p.position=std::max(0.,-p.offsetB);
-        if(p.position>=number(p.b,"duration")-p.offsetB) p.position=std::max(0.,-p.offsetB);
+        if(flag(lastCompare,"flipB"))p.gainB=-p.gainB;
+        const double start=bounded(lastCompare,"begin",std::max(0.,-p.offsetB),0.,duration());
+        const double end=bounded(lastCompare,"end",std::min(duration(),number(p.b,"duration")-p.offsetB),start,duration());
+        if(p.loop()) {
+            p.loopA=std::max(p.loopA,start);p.loopB=std::min(p.loopB,end);
+            if(p.loop() && (p.position<p.loopA || p.position>=p.loopB))p.position=p.loopA;
+        }
+        if(p.position<start || p.position>=end)p.position=start;
+        m_position=p.position;
         nextIndex=-1;
     } else {
         nextIndex=isLive(m_current)?-1:successor(1,true);
@@ -257,6 +269,7 @@ void Studio::startEngine() {
 }
 void Studio::toggle() { if(m_status==1) pause();else play(); }
 void Studio::play() {
+    if(taskType=="sweep"){cancelJob();return;}
     if(m_status==1) return;
     if(m_status==2) {engine.pause(false);setStatus(1);return;}
     if(m_current.isEmpty()) {
@@ -271,6 +284,7 @@ void Studio::pause() {
     scheduleSave();
 }
 void Studio::stop() {
+    if(taskType=="sweep")cancelJob();
     sessionId=engine.stop();engine.bus.discard();setStatus(0);finishListening();
     if(integer(m_device,"dsdMode"))updateDevices();
     else {m_device["waiting"]=false;emit deviceChanged();}

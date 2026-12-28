@@ -3,7 +3,7 @@
 namespace audio {
 struct TapSample {
     float inL,inR,fxL,fxR,outL,outR;
-    int hz,epoch;
+    int hz,epoch,node=-1;
 };
 class TapBus {
     static constexpr unsigned capacity=1u<<18;
@@ -12,7 +12,7 @@ class TapBus {
     alignas(64) std::atomic_uint rd=0;
 public:
     std::atomic_int drops=0;
-    void push(const float *raw,const float *fx,const float *out,int channels,int frames,int rate,int generation);
+    void push(const float *raw,const float *fx,const float *out,int channels,int frames,int rate,int generation,int node=-1);
     void drain(std::vector<TapSample> &dst);
     void discard();
 };

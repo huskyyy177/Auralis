@@ -11,6 +11,12 @@ Item {
     readonly property bool compact:width<770 || height<575
     readonly property bool done:!!s.frames
     Connections {target:Ui.shell;function onSyncLayout(){quality.tab=App.layouts["4"]?.tab||0}}
+    function showPanel(name){
+        const i=["overview","signal","channels","music","events","dynamics","spatial","extensions"].indexOf(name==="matrix"?"spatial":name)
+        if(i<0)return
+        tab=i
+        if(i===6 && pane.item)pane.item.view=name==="matrix"?1:0
+    }
     function status(k,ok,warn,na=false) {return !done||na?Ui.t("未评估","N/A"):k?warn:ok}
     function seek(a,b) {App.selectRange(a,b);App.seek(a);Ui.shell.gotoPage(3)}
     component Assessment:Rectangle {
@@ -71,22 +77,22 @@ Item {
                 RowLayout {
                     Layout.fillWidth:true;Layout.margins:8;spacing:4
                     Repeater {
-                        model:Ui.en?["Overview","Signal","Channels","Music","Events","Dynamics"]:["质量概览","信号统计","声道","音乐特征","事件","动态"]
+                        model:Ui.en?["Overview","Signal","Channels","Music","Events","Dynamics","Spatial","Plug-ins"]:["质量概览","信号统计","声道","音乐特征","事件","动态","空间","插件"]
                         Btn {required property string modelData;required property int index;text:modelData;flat:true;active:index===quality.tab;onClicked:{quality.tab=index;Ui.shell.saveLayout({tab:index})}}
                     }
                     Item{Layout.fillWidth:true}
-                    Txt {visible:quality.done && quality.width>710;text:Ui.time(quality.s.length,true)+"  ·  "+Ui.rate(quality.s.rate);numeric:true;size:10;color:Ui.muted;Layout.rightMargin:6}
+                    Txt {visible:quality.done && quality.width>945;text:Ui.time(quality.s.length,true)+"  ·  "+Ui.rate(quality.s.rate);numeric:true;size:10;color:Ui.muted;Layout.rightMargin:6}
                 }
                 Line {Layout.fillWidth:true;color:Ui.rim}
                 Item {
                     Layout.fillWidth:true;Layout.fillHeight:true
                     Loader {
                         id:pane
-                        anchors.fill:parent;active:quality.done
-                        sourceComponent:[overview,metrics,channels,music,events,dynamics][quality.tab]
+                        anchors.fill:parent;active:quality.done || quality.tab===7
+                        sourceComponent:[overview,metrics,channels,music,events,dynamics,spatial,external][quality.tab]
                     }
                     ColumnLayout {
-                        visible:!quality.done
+                        visible:!quality.done && quality.tab!==7
                         anchors.centerIn:parent;spacing:12
                         Icon {name:"shield-check";ink:Ui.accent;side:32;Layout.alignment:Qt.AlignHCenter}
                         Txt {text:App.job.active?Ui.jobName(App.job.type)+" · "+App.job.progress+"%":Ui.t("载入本地文件或信号后，运行整曲分析","Load a file or a test signal and run analysis");size:13;color:Ui.muted}
@@ -95,6 +101,8 @@ Item {
             }
         }
     }
+    Component {id:spatial;SpatialPane {}}
+    Component {id:external;AnalyzerPane {}}
     Component {
         id:overview
         ScrollColumn {

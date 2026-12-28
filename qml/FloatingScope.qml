@@ -7,7 +7,7 @@ Window {
     property bool prepared:false
     property var lastGeometry:({})
     width:760;height:450;minimumWidth:295;minimumHeight:215;color:Ui.bg
-    title:"Auralis   ·   "+(Ui.instrumentNames[Ui.instruments.indexOf(kind)]||"")
+    title:Qt.application.name+"   ·   "+(Ui.instrumentNames[Ui.instruments.indexOf(kind)]||"")
     flags:Qt.Window
     transientParent:null
     function positionWindow(p) {

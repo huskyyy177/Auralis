@@ -137,9 +137,11 @@ Box {
             w.act(Ui.t("载入并分析","Load and analyze"),"chart-area",()=>{App.enqueue(t.id,4);w.gotoPage(3);if(!App.prefs.autoAnalyze)App.analyzeNow(false,false)}),
             w.act(Ui.t("指定为 A","Use as A"),"arrow-left",()=>App.enqueue(t.id,5)),
             w.act(Ui.t("指定为 B","Use as B"),"arrow-right",()=>App.enqueue(t.id,6)),{},
+            /*@full*/
             w.act(Ui.t("AI 相似音乐","AI similarity"),"scan-search",()=>w.openAi(t,1),"",t.type==="file"),
             w.act(Ui.t("音符识别…","Extract notes…"),"music-2",()=>w.openAi(t,3),"",t.type==="file"),
             w.act(Ui.t("音源分离…","Separate stems…"),"split",()=>w.openAi(t,2),"",t.type==="file"),
+            /*@end*/
             w.act(Ui.t("按音色与节奏查找","Match timbre & tempo"),"audio-lines",()=>{similar=true;App.library.findSimilar(t.id)},"",!!t.metrics?.frames),
             w.act(Ui.t("歌曲信息…","Track information…"),"info",()=>w.openDetails(t),"",t.type==="file"),
             w.act(Ui.t("导入歌词…","Import lyrics…"),"file-text",()=>w.openLyrics(t),"",t.type==="file"),

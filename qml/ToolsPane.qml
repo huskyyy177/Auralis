@@ -1,19 +1,19 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Dialogs
 import Auralis
 Item {
     id:work
     readonly property var host:Window.window
     readonly property var g:App.generator
     readonly property var resultData:App.measurement
-    readonly property bool has:!!resultData.frames
+    readonly property bool has:!!resultData.frames || !!resultData.points
     readonly property bool narrow:width<820
     readonly property bool tight:width<660
     readonly property var rates:[32000,44100,48000,88200,96000,176400,192000,352800,384000]
-    readonly property var methods:Ui.en?["Single tone · THD+N","Two tones · IMD","Impulse · RT60 / ETC","Transfer · R / L"]:["单音 · THD+N","双音 · IMD","脉冲 · RT60 / ETC","双通道传递函数 · R / L"]
+    readonly property var methods:Ui.en?["Single tone · THD+N","Two tones · IMD","Impulse · RT60 / ETC","Transfer · R / L","Reference sweep → IR","Response file · PEQ","Room sweep · ESS"]:["单音 · THD+N","双音 · IMD","脉冲 · RT60 / ETC","双通道传递函数 · R / L","参考信号反卷积 · IR","导入频响 · 参数 EQ","房间扫频测量 · ESS"]
     readonly property var channels:Ui.channels.slice(1)
-    readonly property var graphs:Ui.en?["Magnitude","Phase","Group delay","Decay · EDC / ETC"]:["幅频响应","相频响应","群延迟","能量衰减 · EDC / ETC"]
     readonly property bool hasFreq:(g.kind>=1 && g.kind<=4) || (g.kind>=8 && g.kind<=10)
     readonly property int hz:generatorInput?g.rate:App.current.rate||48000
     property int method:App.layouts["7"]?.method??0
@@ -25,8 +25,64 @@ Item {
     property real span:3
     property real calibration:App.layouts["7"]?.calibration??94
     property bool calibrated:App.layouts["7"]?.calibrated??false
-    property int graph:0
-    property bool asTable:false
+    property bool predict:false
+    property real roomX:5
+    property real roomY:4
+    property real roomZ:2.7
+    property real temperature:20
+    property real arrival:-1
+    property real upperHz:500
+    property real boost:0
+    property real tilt:0
+    property int maxBands:8
+    property bool headphone:true
+    property string measuredPath:""
+    property string targetPath:""
+    property bool choosingTarget:false
+    property string micPath:""
+    property bool micAdd:false
+    FileDialog {
+        id:micPicker
+        title:Ui.t("麦克风校准曲线","Microphone calibration")
+        nameFilters:["Hz / dB (*.txt *.cal *.frd *.csv *.tsv)"]
+        onAccepted:work.micPath=App.localPath(selectedFile.toString())
+    }
+    FileDialog {
+        id:curvePicker
+        title:work.choosingTarget?Ui.t("选择目标频响","Target frequency response"):Ui.t("选择实测频响","Measured frequency response")
+        nameFilters:["Hz / dB (*.txt *.cal *.frd *.csv *.tsv)"]
+        onAccepted:{if(work.choosingTarget)work.targetPath=App.localPath(selectedFile.toString());else work.measuredPath=App.localPath(selectedFile.toString())}
+    }
+    function syncResult(){
+        const d=resultData,p=d.settings||({})
+        if(!has || d.type===undefined || !sweep)return
+        method=d.type
+        generatorInput=!!p.useGenerator;channel=Math.max(0,(d.channel??1)-1)
+        start=p.from??0;span=p.duration??3
+        baseFreq=d.frequency??997;secondFreq=d.frequency2??18000
+        calibrated=!!p.calibrated;calibration=p.splOffset??94
+        predict=!!(p.lengthM && p.widthM && p.heightM)
+        roomX=p.lengthM??5;roomY=p.widthM??4;roomZ=p.heightM??2.7
+        temperature=p.temperatureC??20;arrival=p.arrivalMs??-1
+        upperHz=d.eqMaxHz??p.eqMaxHz??500;boost=d.eqMaxBoost??p.maxBoost??0;tilt=d.eqTargetTilt??p.targetTilt??0
+        maxBands=d.eqBandLimit??p.bands??8
+        if(d.type===5)headphone=d.eqProfile==="headphone"
+        if(d.type>=2 && d.type!==5){micPath=p.micPath??"";micAdd=p.micCurve==="correction"}
+        if(d.type===6)sweep.restore(p)
+    }
+    Connections {target:App;function onMeasurementChanged(){Qt.callLater(work.syncResult)}}
+    function showPanel(name){
+        if(!has || resultData.type<2 || !resultLoader.item)return
+        syncResult()
+        if(resultLoader.item.choices.some(c=>c[0]===name))resultLoader.item.mode=name
+    }
+    function chooseMethod(i) {
+        method=i
+        if(i>=2)generatorInput=false
+        if(i===5){upperHz=headphone?12000:500;boost=headphone?4:0}
+        else {upperHz=500;boost=0}
+        save()
+    }
     function set(k,n){App.setGenerator(k,n)}
     function save(){work.host.saveLayout({method:method,calibrated:calibrated,calibration:calibration})}
     function choose(k) {
@@ -39,10 +95,19 @@ Item {
         save()
     }
     function measure(){
-        graph=method===2?3:0;asTable=false
-        App.measure({type:method,useGenerator:generatorInput,channel:channel+1,
+        let settings={type:method,useGenerator:generatorInput,channel:channel+1,
             freq:generatorInput?g.freq:baseFreq,end:generatorInput?g.end:secondFreq,from:start,duration:span,
-            calibrated:calibrated,splOffset:calibration})
+            calibrated:calibrated,splOffset:calibration,eqMaxHz:upperHz,maxBoost:boost,targetTilt:tilt,bands:maxBands}
+        if(predict)Object.assign(settings,{lengthM:roomX,widthM:roomY,heightM:roomZ,temperatureC:temperature})
+        if(arrival>=0)settings.arrivalMs=arrival
+        if(micPath && method>=2 && method!==5)Object.assign(settings,{micPath:micPath,micCurve:micAdd?"correction":"response"})
+        if(method===6){
+            delete settings.arrivalMs
+            Object.assign(settings,sweep.options,{useGenerator:false,calibrated:false})
+            App.measure(settings)
+        }
+        else if(method===5){settings.headphones=headphone;App.fitResponse(measuredPath,targetPath,settings)}
+        else App.measure(settings)
     }
     Connections {
         target:work.host
@@ -57,12 +122,89 @@ Item {
                 RowLayout {
                     Layout.fillWidth:true;Layout.preferredHeight:43;Layout.leftMargin:12;Layout.rightMargin:7;spacing:7
                     Icon {name:"waves";side:15;ink:Ui.accent}
-                    Txt {text:Ui.t("信号发生器","Generator");color:Ui.ink;strong:true;size:14;Layout.fillWidth:true}
+                    Txt {text:work.method>=2?Ui.t("测量与校正","Setup & EQ"):Ui.t("信号发生器","Generator");color:Ui.ink;strong:true;size:14;Layout.fillWidth:true}
                     Btn {glyph:"rotate-ccw";iconSize:15;flat:true;tip:Ui.t("恢复默认信号","Reset generator");onClicked:{App.resetSettings("generator");work.method=0}}
                 }
                 Line {Layout.fillWidth:true}
                 ScrollColumn {
                     Layout.fillWidth:true;Layout.fillHeight:true;inset:work.tight?9:13;spacing:10
+                    ColumnLayout {
+                        visible:work.method>=2;Layout.fillWidth:true;spacing:7
+                        Section {Layout.fillWidth:true;text:Ui.t("均衡目标","EQ target");glyph:"sliders-vertical"}
+                        Choice {
+                            visible:work.method===5;Layout.fillWidth:true;model:Ui.en?["Headphones","Room"]:["耳机频响校正","房间校正"]
+                            selectedIndex:work.headphone?0:1;onActivated:i=>{work.headphone=i===0;work.upperHz=i===0?12000:500;work.boost=i===0?4:0}
+                        }
+                        FormLine {
+                            label:Ui.t("最高频率","Max Hz")
+                            Num {value:work.upperHz;minimum:50;maximum:24000;step:50;decimals:0;suffix:"Hz";onEdited:n=>work.upperHz=n}
+                        }
+                        FormLine {
+                            label:Ui.t("单带提升","Boost / band")
+                            Num {value:work.boost;minimum:0;maximum:6;step:.5;suffix:"dB";onEdited:n=>work.boost=n}
+                        }
+                        FormLine {
+                            label:Ui.t("目标斜率","Tilt")
+                            Num {value:work.tilt;minimum:-6;maximum:6;step:.5;suffix:"dB/oct";onEdited:n=>work.tilt=n}
+                        }
+                        FormLine {
+                            label:Ui.t("最多滤波器","Filters")
+                            Num {value:work.maxBands;minimum:1;maximum:16;step:1;decimals:0;onEdited:n=>work.maxBands=n}
+                        }
+                        RowLayout {
+                            visible:work.method!==5;Layout.fillWidth:true;spacing:4
+                            Btn {
+                                Layout.fillWidth:true;flat:true;glyph:"mic"
+                                text:Ui.t("麦克风校准","Mic calibration")
+                                tip:work.micPath||Ui.t("载入相对频响或补偿曲线","Load relative response or correction")
+                                onClicked:micPicker.open()
+                            }
+                            Btn {visible:!!work.micPath;flat:true;glyph:"x";onClicked:work.micPath=""}
+                        }
+                        Choice {
+                            Layout.fillWidth:true;visible:work.method!==5 && !!work.micPath
+                            model:Ui.en?["Subtract response","Add correction"]:["减去麦克风频响","加上修正值"]
+                            selectedIndex:work.micAdd?1:0;onActivated:i=>work.micAdd=i===1
+                        }
+                        Txt {
+                            visible:work.method!==5 && !!work.micPath;Layout.fillWidth:true;size:11
+                            color:Ui.accent;elide:Text.ElideMiddle;text:work.micPath
+                        }
+                        FormLine {
+                            label:Ui.t("预测房间模态","Predict modes");visible:work.method!==5
+                            Toggle {checked:work.predict;onToggled:work.predict=checked}
+                        }
+                        Repeater {
+                            model:["roomX","roomY","roomZ","temperature"]
+                            FormLine {
+                                id:dimField
+                                required property int index
+                                required property string modelData
+                                visible:work.predict && work.method!==5
+                                label:(Ui.en?["Length","Width","Height","Temp."]:["长","宽","高","温度"])[index]
+                                Num {
+                                    value:work[dimField.modelData];minimum:dimField.index===3?-20:1;maximum:dimField.index>=2?50:100
+                                    step:.1;decimals:2;suffix:dimField.index===3?"°C":"m";onEdited:n=>work[dimField.modelData]=n
+                                }
+                            }
+                        }
+                        FormLine {
+                            visible:work.method===2 || work.method===4;label:Ui.t("手动起点","Set arrival")
+                            Toggle {checked:work.arrival>=0;onToggled:work.arrival=checked?0:-1}
+                        }
+                        FormLine {
+                            visible:(work.method===2 || work.method===4) && work.arrival>=0;label:Ui.t("直达声","Arrival")
+                            Num {value:Math.max(work.arrival,0);minimum:0;maximum:work.span*1000;step:.1;decimals:3;suffix:"ms";onEdited:n=>work.arrival=n}
+                        }
+                        Txt {
+                            Layout.fillWidth:true;wrapMode:Text.Wrap;color:Ui.muted;size:11
+                            text:Ui.t("在结果中选择“均衡前后”查看曲线和应用 PEQ。房间建议优先削峰，避免填补深陷。","Select EQ preview to inspect and apply the fit. Prefer cutting peaks to boosting room nulls.")
+                        }
+                        Line {Layout.fillWidth:true}
+                        Section {visible:work.method!==5;Layout.fillWidth:true;text:Ui.t("信号发生器","Generator");glyph:"waves"}
+                    }
+                    ColumnLayout {
+                        visible:work.method!==5;Layout.fillWidth:true;spacing:10
                     Choice {
                         model:{let locale=Ui.en;return App.signalLabels()}
                         selectedIndex:work.g.kind;Layout.fillWidth:true;onActivated:i=>work.choose(i)
@@ -119,6 +261,7 @@ Item {
                         Num {value:work.calibration;minimum:-60;maximum:240;suffix:"dB";onEdited:n=>{work.calibration=n;work.save()}}
                     }
                     Txt {visible:work.calibrated;text:Ui.t("偏移量 = 参考声级计的读数 − 同段数字 RMS。","Offset = reference SPL reading − digital RMS for the same interval.");color:Ui.muted;lineHeight:1.3;wrapMode:Text.Wrap;Layout.fillWidth:true;size:11}
+                    }
                 }
             }
         }
@@ -130,29 +273,51 @@ Item {
                     id:form;anchors.left:parent.left;anchors.right:parent.right;anchors.top:parent.top;anchors.margins:work.tight?7:11;spacing:8
                     RowLayout {
                         Layout.fillWidth:true;spacing:5
-                        Choice {Layout.fillWidth:true;Layout.preferredWidth:175;model:work.methods;dropWidth:220;selectedIndex:work.method;onActivated:i=>{work.method=i;work.save()}}
-                        Btn {glyph:"activity";text:work.tight?"":Ui.t("运行测量","Run");tip:Ui.t("运行测量","Run measurement");enabled:!App.job.active && (work.generatorInput || (!!App.current.type && !Ui.live(App.current)));primary:true;onClicked:work.measure()}
+                        Choice {Layout.fillWidth:true;Layout.preferredWidth:175;model:work.methods;dropWidth:220;selectedIndex:work.method;onActivated:i=>work.chooseMethod(i)}
+                        Btn {
+                            readonly property bool capture:work.method===6 && sweep.hardware
+                            glyph:capture?"mic":"activity"
+                            text:capture?Ui.t("发声并测量","Play & measure"):work.tight?"":Ui.t("运行测量","Run")
+                            tip:capture?Ui.t("2 秒后播放扫频并采集","Play and capture after 2 seconds"):Ui.t("运行测量","Run measurement")
+                            enabled:!App.job.active && (work.method===6?sweep.ready:work.method===5?(!!work.measuredPath || !!work.resultData.response?.length):work.generatorInput || (!!App.current.type && !Ui.live(App.current)))
+                            primary:true;onClicked:work.measure()
+                        }
+                        Btn {visible:!!work.resultData.impulseReady;glyph:"audio-waveform";flat:true;tip:Ui.t("导出单声道脉冲响应 · 浮点 WAV","Export mono impulse response · float WAV");enabled:!App.job.active;onClicked:Ui.shell.saveAs("impulse","wav",{title:work.resultData.title,ticket:work.resultData.ticket})}
                         Btn {glyph:"download";tip:Ui.t("导出测量结果 JSON","Export measurement JSON");enabled:work.has;onClicked:Ui.shell.saveAs("measure","json")}
                     }
+                    SweepControls {id:sweep;Layout.fillWidth:true;visible:work.method===6}
+                    Repeater {
+                        model:work.method===5?2:0
+                        RowLayout {
+                            id:pathLine
+                            required property int index
+                            readonly property string sourcePath:index?work.targetPath:work.measuredPath
+                            Layout.fillWidth:true;spacing:6
+                            Btn {glyph:"folder-open";text:pathLine.index?Ui.t("目标曲线","Target"):Ui.t("实测曲线","Measured");onClicked:{work.choosingTarget=!!pathLine.index;curvePicker.open()}}
+                            Txt {text:pathLine.sourcePath || (pathLine.index?Ui.t("默认平直","Flat target"):Ui.t("使用上次测量","Use last response"));Layout.fillWidth:true;elide:Text.ElideMiddle;color:Ui.muted;size:11}
+                            Btn {glyph:"x";flat:true;visible:!!pathLine.sourcePath;onClicked:{if(pathLine.index)work.targetPath="";else work.measuredPath=""}}
+                        }
+                    }
                     RowLayout {
+                        visible:work.method<5
                         Layout.fillWidth:true;spacing:5
                         Choice {
                             Layout.fillWidth:true;Layout.preferredWidth:140;model:[Ui.t("信号发生器","Generator"),Ui.t("当前音频","Current track")]
                             selectedIndex:work.generatorInput?0:1;onActivated:i=>{work.generatorInput=i===0;work.start=0}
                         }
-                        Choice {visible:work.method!==3;model:work.channels;selectedIndex:work.channel;Layout.preferredWidth:work.tight?82:101;onActivated:i=>work.channel=i}
-                        Txt {visible:work.method===3;text:"R / L";numeric:true;size:11;color:Ui.muted}
-                        Btn {flat:true;visible:!work.generatorInput;glyph:"scan-line";enabled:App.from<App.to;tip:Ui.t("使用选区，最长 15 秒","Use selection, up to 15 s");onClicked:{work.start=App.from;work.span=Ui.clamp(App.to-App.from,.05,15)}}
+                        Choice {visible:work.method!==3 && work.method!==4;model:work.channels;selectedIndex:work.channel;Layout.preferredWidth:work.tight?82:101;onActivated:i=>work.channel=i}
+                        Txt {visible:work.method===3 || work.method===4;text:"R / L";numeric:true;size:11;color:Ui.muted}
+                        Btn {flat:true;visible:!work.generatorInput;glyph:"scan-line";enabled:App.from<App.to;tip:Ui.t("使用选区，最长 30 秒","Use selection, up to 30 s");onClicked:{work.start=App.from;work.span=Ui.clamp(App.to-App.from,.05,30)}}
                     }
                     GridLayout {
-                        Layout.fillWidth:true;columns:work.tight || work.narrow && !work.generatorInput && work.method<2?2:4;columnSpacing:5;rowSpacing:6
+                        visible:work.method<5;Layout.fillWidth:true;columns:work.tight || work.narrow && !work.generatorInput && work.method<2?2:4;columnSpacing:5;rowSpacing:6
                         FormLine {
                             label:Ui.t("起点","Start")
                             Num {Layout.preferredWidth:work.tight?77:91;value:work.start;minimum:0;maximum:Math.max(0,(work.generatorInput?work.g.seconds:App.duration)-.05);decimals:3;suffix:"s";onEdited:n=>work.start=n}
                         }
                         FormLine {
                             label:Ui.t("时长","Length")
-                            Num {Layout.preferredWidth:work.tight?69:79;value:work.span;minimum:.05;maximum:15;decimals:2;step:.5;suffix:"s";onEdited:n=>work.span=n}
+                            Num {Layout.preferredWidth:work.tight?69:79;value:work.span;minimum:.05;maximum:30;decimals:2;step:.5;suffix:"s";onEdited:n=>work.span=n}
                         }
                         FormLine {
                             visible:!work.generatorInput && work.method<2;label:"f₁"
@@ -166,9 +331,11 @@ Item {
                     Txt {
                         Layout.fillWidth:true;wrapMode:Text.Wrap;size:11
                         readonly property bool warn:work.generatorInput && ((work.method===0 && work.g.kind!==1) || (work.method===1 && work.g.kind!==10) || (work.method===2 && work.g.kind!==11))
-                        visible:warn || work.method>=2 || !work.generatorInput
+                        visible:work.method!==6 && (warn || work.method>=2 || !work.generatorInput)
                         color:warn?Ui.amber:Ui.muted
                         text:warn?Ui.t("当前信号和测量方法不匹配，请检查波形和参考频率。","Signal and method differ. Check waveform and reference frequencies."):
+                             work.method===5?Ui.t("导入 Hz、dB 两列数据，支持 CSV、TSV 和空格分隔格式。","Load frequency in Hz and level in dB. CSV, TSV and space-delimited files are supported."):
+                             work.method===4?Ui.t("左声道为宽带激励，右声道为同步录音。取反卷积前半段作为脉冲响应。","Left is the broadband excitation and right is the synchronized recording. The first half of the deconvolution is used as the IR."):
                              work.method===3?Ui.t("左声道为参考，右声道为响应。建议使用宽带信号。","Left is the reference, right is the response. Use a broadband signal."):
                              work.method===2?Ui.t("使用脉冲响应文件。衰减范围不足时不报告 RT60。","Use a measured impulse response. RT60 requires sufficient decay."):
                              Ui.title(App.current)
@@ -178,7 +345,9 @@ Item {
             StatStrip {
                 visible:work.has;compact:true;Layout.fillWidth:true
                 values:work.resultData.type<2?[[work.resultData.type===1?"IMD":"THD",Ui.db(work.resultData.distortionDb,2),"dB",Ui.accent],["SINAD",Ui.fmt(work.resultData.sinad,2),"dB"],["SNR",Ui.fmt(work.resultData.snr,2),"dB",Ui.green]]:
-                       work.resultData.type===2?[[Ui.t("到达时间","Arrival"),Ui.fmt(work.resultData.arrivalMs,3),"ms",Ui.accent],["RT60",work.resultData.rt60>0?Ui.fmt(work.resultData.rt60,3):"—","s"],[Ui.t("峰值","Peak"),Ui.db(work.resultData.peak,1),"dBFS"]]:
+                       work.resultData.type===5?[["RMS",Ui.fmt(work.resultData.eqBefore,2),"dB"],[Ui.t("预测","Predicted"),Ui.fmt(work.resultData.eqAfter,2),"dB",Ui.green],["PEQ",work.resultData.eqBands?.length||0,""]]:
+                       work.resultData.type===6?[[Ui.t("时钟差","Clock skew"),Ui.fmt(work.resultData.sweep?.clockPpm,2),"ppm",Ui.accent],["RT60",Ui.fmt(work.resultData.rt60,3),"s"],["SNR",Ui.fmt(work.resultData.sweep?.snrDb,1),"dB"]]:
+                       work.resultData.type!==3?[[Ui.t("到达时间","Arrival"),Ui.fmt(work.resultData.arrivalMs,3),"ms",Ui.accent],["RT60",work.resultData.rt60>0?Ui.fmt(work.resultData.rt60,3):"—","s"],["EDT",Ui.fmt(work.resultData.edt,3),"s"]]:
                        [[Ui.t("相对延迟","Delay"),Ui.fmt(work.resultData.delayMs,3),"ms",Ui.accent],[Ui.t("互相关","Correlation"),Ui.fmt(work.resultData.correlation,4),""],["R / L",Ui.db(work.resultData.ratioDb,2),"dB"]]
             }
             Box {
@@ -188,20 +357,21 @@ Item {
                     RowLayout {
                         Layout.fillWidth:true;Layout.preferredHeight:39;Layout.leftMargin:11;Layout.rightMargin:6;spacing:6
                         Txt {Layout.fillWidth:true;text:work.has?work.methods[work.resultData.type]:Ui.t("输入监视","Input monitor");color:Ui.ink;strong:true}
-                        Txt {visible:work.has && !work.narrow;text:Ui.rate(work.resultData.rate)+"  ·  "+(work.resultData.frames||0)+" samples";numeric:true;size:10;color:Ui.muted}
+                        Txt {visible:work.has && !work.narrow;text:Ui.rate(work.resultData.rate)+"  ·  "+(work.resultData.points?work.resultData.points+" points":(work.resultData.frames||0)+" samples");numeric:true;size:10;color:Ui.muted}
                         Btn {glyph:"camera";flat:true;iconSize:14;tip:Ui.t("保存图片","Save plot");onClicked:Ui.shell.snapshot(result)}
                     }
                     Line {Layout.fillWidth:true}
                     Chart {visible:!work.has;kind:"spectrum";Layout.fillWidth:true;Layout.fillHeight:true}
                     Loader {
-                        visible:work.has;active:visible
+                        id:resultLoader;visible:work.has;active:visible
                         Layout.fillWidth:true;Layout.fillHeight:true;Layout.preferredWidth:1;Layout.preferredHeight:1
                         sourceComponent:work.resultData.type<2?tones:transfer
                     }
                     Line {Layout.fillWidth:true;visible:work.has}
                     Txt {
                         visible:work.has;Layout.fillWidth:true;Layout.leftMargin:10;Layout.rightMargin:8;Layout.preferredHeight:29;size:10;color:Ui.muted
-                        text:(work.resultData.title||"")+"  ·  RMS "+Ui.db(work.resultData.rms,2)+" dBFS"+(work.resultData.calibrated?"  ·  "+Ui.fmt(work.resultData.spl,1)+" dB SPL":"")
+                        text:work.resultData.type===6?Ui.t("同步信号相关 ","Pilot correlation ")+Ui.fmt(work.resultData.sweep?.pilot1Correlation,3)+" / "+Ui.fmt(work.resultData.sweep?.pilot2Correlation,3)+Ui.t("    ·    IR 含 50 ms 前置时间","    ·    50 ms IR pre-roll"):
+                            work.resultData.type===5?(work.resultData.title||"")+"  ·  "+work.resultData.eqProfile:(work.resultData.title||"")+"  ·  RMS "+Ui.db(work.resultData.rms,2)+" dBFS"+(work.resultData.calibrated?"  ·  "+Ui.fmt(work.resultData.spl,1)+" dB SPL":"")
                     }
                 }
             }
@@ -244,55 +414,5 @@ Item {
             }
         }
     }
-    Component {
-        id:transfer
-        ColumnLayout {
-            spacing:0
-            RowLayout {
-                Layout.fillWidth:true;Layout.leftMargin:5;Layout.rightMargin:5;Layout.preferredHeight:37
-                Choice {flat:true;Layout.fillWidth:true;Layout.preferredWidth:110;model:work.resultData.type===2?work.graphs:work.graphs.slice(0,3);selectedIndex:work.graph;onActivated:i=>work.graph=i}
-                Txt {visible:work.graph===3 && !work.tight;color:Ui.accent;size:11;text:"━ EDC"}
-                Txt {visible:work.graph===3 && !work.tight;color:Ui.amber;size:11;text:"━ ETC"}
-                Btn {flat:true;glyph:work.asTable?"chart-line":"table-2";active:work.asTable;tip:Ui.t("图表 / 表格","Graph / table");onClicked:work.asTable=!work.asTable}
-            }
-            Line {Layout.fillWidth:true}
-            Chart {
-                visible:!work.asTable;Layout.fillWidth:true;Layout.fillHeight:true
-                kind:["testGain","testPhase","testDelay","testDecay"][work.graph]
-                emptyText:Ui.t("没有足够的参考频率数据","Insufficient reference spectrum")
-            }
-            ListView {
-                id:table
-                visible:work.asTable;Layout.fillWidth:true;Layout.fillHeight:true;clip:true
-                model:(work.graph===3?work.resultData.decay:work.resultData.response)||[]
-                ScrollBar.vertical:ScrollBar {width:6}
-                headerPositioning:ListView.OverlayHeader
-                header:Rectangle {
-                    width:table.width;height:28;z:1;color:Ui.head
-                    RowLayout {
-                        anchors.fill:parent;spacing:0
-                        Repeater {
-                            model:work.graph===3?["ms","EDC · dB","ETC · dB"]:["Hz","dB","°","ms"]
-                            Txt {required property string modelData;Layout.fillWidth:true;Layout.preferredWidth:1;horizontalAlignment:Text.AlignHCenter;size:11;color:Ui.muted;text:modelData}
-                        }
-                    }
-                }
-                delegate:Rectangle {
-                    id:rec;required property int index;required property var modelData
-                    width:table.width;height:26;color:rec.index%2?Ui.base:Ui.panel
-                    RowLayout {
-                        anchors.fill:parent;spacing:0
-                        Repeater {
-                            model:work.graph===3?["time","db","etc"]:["hz","db","phase","delay"]
-                            Txt {
-                                required property string modelData
-                                Layout.fillWidth:true;Layout.preferredWidth:1;size:11;numeric:true;horizontalAlignment:Text.AlignHCenter
-                                text:Ui.fmt(rec.modelData[modelData]*(modelData==="time"?1000:1),modelData==="delay"?3:2)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    Component {id:transfer;ResponsePane {}}
 }

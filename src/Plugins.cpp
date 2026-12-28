@@ -113,7 +113,10 @@ void Studio::pluginIssue(const QString &error) {
         row["on"]=false;row["error"]=message;item=row;
         m_dsp["effects"]=chain;
         if(!vstReady())m_dsp["vst"]=false;
-        rebuildDsp();scheduleSave();
+        emit issueRecorded("Effect host","Slot bypassed after failure",0);
+        // The failed slot is already dry with its original delay. Preserve
+        // all healthy processors and their tails until the next rack edit.
+        emit dspChanged();scheduleSave();
         notifyError(trText("插件异常，已单独旁路","Plugin failed and was bypassed")+" · "+str(row.value("meta").toMap(),"name")+" · "+message);
         return;
     }

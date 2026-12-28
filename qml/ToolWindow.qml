@@ -7,7 +7,7 @@ ApplicationWindow {
     id:tool
     required property int page
     objectName:"tool"+page
-    title:Ui.pages[page]+"    ·    Auralis"
+    title:Ui.pages[page]+"    ·    "+Qt.application.name
     flags:Qt.Window
     transientParent:null
     minimumWidth:Math.min(980,Screen.desktopAvailableWidth)
@@ -65,6 +65,18 @@ ApplicationWindow {
     }
     function resetLayout(){App.setLayout(page,{});restoreLayout()}
     function toggleRail(){rightOpen=!rightOpen;saveLayout()}
+    /*@full*/
+    function showPanel(name) {
+        const panel=bodyLoader.item
+        if(!panel)return
+        if(page===5)panel.mode=["wave","spectrum","heat","null","drift","phase","groupDelay","residual","coherence","masking","gain","peaq","timeline","thirdOctaves"].indexOf(name)
+        if(page===6) {
+            panel.studying=name==="nodes"
+            if(!panel.studying)panel.selectModule(name)
+        }
+        if(page===7)panel.showPanel(name)
+    }
+    /*@end*/
     function track(){if(visible && ready)geometryDelay.restart()}
     onXChanged:track()
     onYChanged:track()
@@ -75,6 +87,7 @@ ApplicationWindow {
         saveLayout()
         ready=false
         if(page===5)App.leaveCompare()
+        if(page===7 && App.job.type==="sweep")App.cancelJob()
         if(Ui.shell)Ui.shell.tools=Ui.shell.tools.filter(w=>w!==tool)
         destroy()
     }
@@ -129,7 +142,7 @@ ApplicationWindow {
                 Rectangle {width:2;height:36;radius:1;anchors.centerIn:parent;color:parent.SplitHandle.hovered?Ui.accent:Ui.rim}
             }
             Loader {
-                objectName:"toolBody";SplitView.fillWidth:true;SplitView.minimumWidth:510;clip:true
+                id:bodyLoader;objectName:"toolBody";SplitView.fillWidth:true;SplitView.minimumWidth:510;clip:true
                 source:["ComparePane","DspPane","ToolsPane"][tool.page-5]+".qml"
             }
             Inspector {
