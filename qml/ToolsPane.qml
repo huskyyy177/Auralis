@@ -39,6 +39,18 @@ Item {
     property string measuredPath:""
     property string targetPath:""
     property bool choosingTarget:false
+    property int harmonics:12
+    property int bandMode:0
+    property real lowHz:20
+    property real highHz:20000
+    property string interfacePath:""
+    property bool interfaceAdd:false
+    FileDialog {
+        id:interfacePicker
+        title:Ui.t("声卡与回环校准曲线","Interface loopback calibration")
+        nameFilters:["Hz / dB (*.txt *.cal *.frd *.csv *.tsv)"]
+        onAccepted:work.interfacePath=App.localPath(selectedFile.toString())
+    }
     property string micPath:""
     property bool micAdd:false
     FileDialog {
@@ -68,6 +80,12 @@ Item {
         maxBands=d.eqBandLimit??p.bands??8
         if(d.type===5)headphone=d.eqProfile==="headphone"
         if(d.type>=2 && d.type!==5){micPath=p.micPath??"";micAdd=p.micCurve==="correction"}
+        if(d.type>=2 && d.type!==5){interfacePath=p.interfacePath??"";interfaceAdd=p.interfaceCurve==="correction"}
+        if(d.type<2) {
+            harmonics=p.harmonics??12
+            lowHz=p.bandLowHz??20;highHz=p.bandHighHz??20000
+            bandMode=!d.bandLimited?0:(lowHz===20 && highHz===20000?1:2)
+        }
         if(d.type===6)sweep.restore(p)
     }
     Connections {target:App;function onMeasurementChanged(){Qt.callLater(work.syncResult)}}
@@ -98,6 +116,11 @@ Item {
         let settings={type:method,useGenerator:generatorInput,channel:channel+1,
             freq:generatorInput?g.freq:baseFreq,end:generatorInput?g.end:secondFreq,from:start,duration:span,
             calibrated:calibrated,splOffset:calibration,eqMaxHz:upperHz,maxBoost:boost,targetTilt:tilt,bands:maxBands}
+        if(method<2) {
+            settings.harmonics=harmonics
+            if(bandMode)Object.assign(settings,{bandLowHz:bandMode===1?20:lowHz,bandHighHz:bandMode===1?20000:highHz})
+        }
+        if(interfacePath && method>=2 && method!==5)Object.assign(settings,{interfacePath:interfacePath,interfaceCurve:interfaceAdd?"correction":"response"})
         if(predict)Object.assign(settings,{lengthM:roomX,widthM:roomY,heightM:roomZ,temperatureC:temperature})
         if(arrival>=0)settings.arrivalMs=arrival
         if(micPath && method>=2 && method!==5)Object.assign(settings,{micPath:micPath,micCurve:micAdd?"correction":"response"})
@@ -169,6 +192,30 @@ Item {
                         Txt {
                             visible:work.method!==5 && !!work.micPath;Layout.fillWidth:true;size:11
                             color:Ui.accent;elide:Text.ElideMiddle;text:work.micPath
+                        }
+                        RowLayout {
+                            visible:work.method!==5;Layout.fillWidth:true;spacing:4
+                            Btn {
+                                Layout.fillWidth:true;flat:true;glyph:"audio-lines";text:Ui.t("声卡校准","I/O calibration")
+                                tip:work.interfacePath||Ui.t("载入回环实测响应或修正曲线","Load relative loopback or correction curve")
+                                onClicked:interfacePicker.open()
+                            }
+                            Btn {visible:!!work.interfacePath;flat:true;glyph:"x";onClicked:work.interfacePath=""}
+                        }
+                        Choice {
+                            Layout.fillWidth:true;visible:work.method!==5 && !!work.interfacePath
+                            model:Ui.en?["Subtract response","Add correction"]:["减去声卡频响","加上修正值"]
+                            selectedIndex:work.interfaceAdd?1:0;onActivated:i=>work.interfaceAdd=i===1
+                        }
+                        Txt {
+                            visible:work.method!==5 && !!work.interfacePath;Layout.fillWidth:true;size:11
+                            color:Ui.accent;elide:Text.ElideMiddle;text:work.interfacePath
+                        }
+                        Btn {
+                            visible:work.method===3 && !!work.resultData.loopbackReady;Layout.fillWidth:true;flat:true;glyph:"download"
+                            text:Ui.t("导出回环校准曲线","Save loopback CSV")
+                            tip:Ui.t("仅在宽带线路回环录音上使用。原始 R/L 幅度以 1 kHz 附近为基准。","Use broadband line loopback recordings. Raw R/L relative to the 1 kHz region.")
+                            onClicked:Ui.shell.saveAs("loopback","csv")
                         }
                         FormLine {
                             label:Ui.t("预测房间模态","Predict modes");visible:work.method!==5
@@ -251,6 +298,20 @@ Item {
                     Btn {text:Ui.t("载入到队列","Load into queue");glyph:"list-plus";Layout.fillWidth:true;onClicked:App.loadSignal(-1,false)}
                     Btn {text:Ui.t("载入并播放","Load and play");glyph:"play";Layout.fillWidth:true;onClicked:App.loadSignal(-1,true)}
                     Line {Layout.fillWidth:true;Layout.topMargin:3}
+                    ColumnLayout {
+                        visible:work.method<2;Layout.fillWidth:true;spacing:7
+                        Section {text:Ui.t("残差测量频带","Residual band");glyph:"activity";Layout.fillWidth:true}
+                        Choice {Layout.fillWidth:true;model:[Ui.t("全带宽 · 除直流","Full band · DC removed"),"20 Hz – 20 kHz",Ui.t("自定义频带","Custom band")];selectedIndex:work.bandMode;onActivated:i=>work.bandMode=i}
+                        FormLine {visible:work.bandMode===2;label:Ui.t("下限","Low")
+                            Num {value:work.lowHz;minimum:0;maximum:work.hz*.5;decimals:1;suffix:"Hz";onEdited:n=>work.lowHz=n}
+                        }
+                        FormLine {visible:work.bandMode===2;label:Ui.t("上限","High")
+                            Num {value:work.highHz;minimum:1;maximum:work.hz*.5;decimals:1;step:100;suffix:"Hz";onEdited:n=>work.highHz=n}
+                        }
+                        FormLine {visible:work.method===0;label:Ui.t("最高谐波","Last H")
+                            Num {value:work.harmonics;minimum:2;maximum:32;decimals:0;onEdited:n=>work.harmonics=n}
+                        }
+                    }
                     Section {text:Ui.t("声压校准","SPL calibration");glyph:"gauge";Layout.fillWidth:true}
                     FormLine {
                         label:Ui.t("使用已知偏移","Apply offset")
@@ -386,11 +447,22 @@ Item {
                 Layout.fillWidth:true;color:Ui.amber;wrapMode:Text.Wrap
                 text:Ui.t("参考分量较弱，请检查输入和频率。","Weak reference tone. Check the source and frequencies.")
             }
+            Txt {
+                visible:!!work.resultData.clipSamples;Layout.fillWidth:true;wrapMode:Text.Wrap;color:Ui.amber
+                text:Ui.t("触及满幅的采样点数为 ","Samples at full scale  ")+(work.resultData.clipSamples||0)
+            }
+            Txt {
+                Layout.fillWidth:true;color:Ui.muted;wrapMode:Text.Wrap;size:11
+                text:(work.resultData.measurementBandHz||[]).map(h=>Ui.freq(h)).join(" – ")+Ui.t("  ·  直流与分量联合拟合  ·  参考功率占比 ","  ·  Joint fit with DC  ·  Tone power ")+Ui.fmt(100*(work.resultData.toneFraction||0),3)+" %"
+            }
             GridLayout {
                 Layout.fillWidth:true;columns:work.narrow?1:2;columnSpacing:22;rowSpacing:4
                 Pair {Layout.fillWidth:true;label:"f₁ · "+Ui.freq(work.resultData.frequency);value:Ui.unit(work.resultData.level,"dBFS",3);ink:Ui.accent}
                 Pair {Layout.fillWidth:true;label:work.resultData.type===1?"f₂ · "+Ui.freq(work.resultData.frequency2):Ui.t("相位","Phase");value:work.resultData.type===1?Ui.unit(work.resultData.level2,"dBFS",3):Ui.fmt(work.resultData.phase,3)+"°"}
                 Pair {Layout.fillWidth:true;label:work.resultData.type===1?"IMD":"THD";value:Ui.fmt(work.resultData.distortion,7)+" %"}
+                Pair {Layout.fillWidth:true;label:Ui.t("残差 / 信号","Residual / signal");value:Ui.unit(work.resultData.thdnDb,"dB",3)}
+                Pair {Layout.fillWidth:true;label:Ui.t("全带 SINAD","Full SINAD");value:Ui.unit(work.resultData.fullBandSinad,"dB",3)}
+                Pair {Layout.fillWidth:true;label:Ui.t("噪声","Noise");value:Ui.unit(work.resultData.noiseDbfs,"dBFS",3)}
                 Pair {Layout.fillWidth:true;label:work.resultData.type===1?"IMD+N":"THD+N";value:Ui.fmt(work.resultData.thdn,7)+" %"}
             }
             Line {Layout.fillWidth:true}
@@ -399,9 +471,11 @@ Item {
                 model:work.resultData.components||[]
                 RowLayout {
                     id:harmonic
+                    opacity:modelData.inBand===false?.45:1
                     required property var modelData
                     required property int index
                     Layout.fillWidth:true;spacing:8
+                    Txt {visible:!work.narrow;Layout.preferredWidth:61;text:Ui.fmt(harmonic.modelData.phase,1)+"°";color:Ui.muted;numeric:true;size:10}
                     Txt {visible:!work.tight;Layout.preferredWidth:32;text:(work.resultData.type===0?"H"+(harmonic.index+2):"IM"+(harmonic.index+1));color:Ui.dim;size:11;numeric:true}
                     Txt {text:Ui.fmt(harmonic.modelData.frequency,1)+" Hz";size:11;numeric:true;Layout.preferredWidth:85}
                     Rectangle {

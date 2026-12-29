@@ -6,6 +6,26 @@
 
 namespace audio {
 namespace {
+int tagNumber(const Map &track,const char *field,int fallback) {
+    bool ok=false;
+    const auto part=str(track,field).section('/',0,0).trimmed().toInt(&ok);
+    return ok && part>0 && part<1000000?part:fallback;
+}
+qint64 albumPosition(const Map &track) {
+    return qint64(tagNumber(track,"disc",1))*1000000+tagNumber(track,"track",999999);
+}
+QString albumArtist(const Map &track) {
+    auto name=str(track,"album_artist").trimmed();
+    return name.isEmpty()?str(track,"artist").trimmed():name;
+}
+bool sameRelease(const Map &track,const Map &anchor) {
+    if(!isFile(track) || str(track,"album").trimmed().compare(str(anchor,"album").trimmed(),Qt::CaseInsensitive))return false;
+    const auto release=str(anchor,"mbAlbum"),other=str(track,"mbAlbum");
+    if(!release.isEmpty() && !other.isEmpty())return release.compare(other,Qt::CaseInsensitive)==0;
+    const auto artist=albumArtist(anchor),candidate=albumArtist(track);
+    if(!artist.isEmpty() && !candidate.isEmpty())return artist.compare(candidate,Qt::CaseInsensitive)==0;
+    return str(track,"folder").compare(str(anchor,"folder"),Qt::CaseInsensitive)==0;
+}
 QString prettyKey(const Map &t) {
     static const QRegularExpression punct(R"([^\p{L}\p{N}]+)");
     return str(t,"title").toCaseFolded().remove(punct)+"|"+QString::number(qRound(number(t,"duration")));
@@ -226,7 +246,7 @@ QString Catalog::insertOrUpdate(Map t,bool overwrite) {
         if(!overwrite && sameFile && !flag(old,"missing") && integer(old,"metadataSchema")>=integer(t,"metadataSchema")
            && sameCompanions(old,t))return id;
         t["id"]=id;
-        for(auto key:{"added","rating","plays","listened","lastPlay","markers","artIndex","customArt","artRev","lyricName","lyricRev","lyricOffset"})
+        for(auto key:{"added","rating","liked","plays","listened","lastPlay","markers","artIndex","customArt","artRev","lyricName","lyricRev","lyricOffset"})
             if(old.contains(key)) t[key]=old.value(key);
         if(sameFile && number(old,"duration")==number(t,"duration") && old.contains("metrics")) t["metrics"]=old.value("metrics");
     }
@@ -280,6 +300,29 @@ void Catalog::acceptFiles(const List &rows,bool copying) {
     emit metricsStored();
 }
 void Catalog::commitChanges(){rebuild();}
+Map Catalog::album(const QString &id) const {
+    const auto anchor=records.value(id);
+    if(str(anchor,"album").trimmed().isEmpty())return {};
+    struct Row {QString id,file; qint64 position;};
+    std::vector<Row> rows;
+    double duration=0;
+    QSet<int> discs;
+    for(auto it=records.cbegin();it!=records.cend();++it) {
+        const auto &track=it.value();
+        if(!sameRelease(track,anchor))continue;
+        rows.push_back({it.key(),str(track,"path"),albumPosition(track)});
+        duration+=std::max(0.,number(track,"duration"));
+        discs.insert(tagNumber(track,"disc",1));
+    }
+    QCollator collator;collator.setNumericMode(true);collator.setCaseSensitivity(Qt::CaseInsensitive);
+    std::stable_sort(rows.begin(),rows.end(),[&](const auto &a,const auto &b) {
+        return a.position!=b.position?a.position<b.position:collator.compare(a.file,b.file)<0;
+    });
+    QStringList songs;songs.reserve(rows.size());
+    for(auto &row:rows)songs.append(std::move(row.id));
+    return {{"ids",songs},{"name",str(anchor,"album")},{"artist",albumArtist(anchor)},
+            {"duration",duration},{"discs",discs.size()},{"year",str(anchor,"date").left(4)}};
+}
 void Catalog::filter(const QString &text,const QString &field,const QString &value,int smartIndex,const QString &sort,bool desc) {
     if(search==text.trimmed() && groupKey==field && groupValue==value && smart==smartIndex &&
        sortBy==sort && descending==desc && similarId.isEmpty())return;
@@ -327,6 +370,7 @@ void Catalog::rebuild() {
     const auto anchor=records.value(similarId).value("metrics").toMap();
     struct SortEntry {QString id,label;double value;};
     std::vector<SortEntry> sorted;sorted.reserve(narrowed?hit.size():ids.size());
+    const bool discOrder=similarId.isEmpty() && sortBy=="discOrder";
     const bool asText=similarId.isEmpty() && QStringList{"title","artist","album","date","format","folder","genre","composer","path"}.contains(sortBy);
     const bool reverse=similarId.isEmpty() && descending;
     const bool needsBody=std::any_of(words.cbegin(),words.cend(),[](const auto &w){return !w.contains(':');});
@@ -357,6 +401,7 @@ void Catalog::rebuild() {
         if(smart==12 && (!str(t,"lyricName").isEmpty() || !str(t,"sidecar").isEmpty() || !str(t,"lyrics").isEmpty()))continue;
         if(smart==13 && str(t,"lyricName").isEmpty())continue;
         if(smart==14 && integer(t,"pictures")==0)continue;
+        if(smart==15 && !flag(t,"liked"))continue;
         bool ok=true;
         for(const auto &check:checks) {
             auto k=check.key;
@@ -384,7 +429,8 @@ void Catalog::rebuild() {
         if(!similarId.isEmpty()) {
             if(id==similarId || metrics.isEmpty() || anchor.isEmpty()) continue;
             sorted.push_back({id,{},featureDistance(anchor,metrics)});
-        } else if(asText)sorted.push_back({id,str(t,sortBy),0.});
+        } else if(discOrder)sorted.push_back({id,str(t,"path"),double(albumPosition(t))});
+        else if(asText)sorted.push_back({id,str(t,sortBy),0.});
         else sorted.push_back({id,{},t.contains(sortBy)?number(t,sortBy):number(metrics,sortBy,-1.e8)});
     }
     groups=unique.values(); groups.sort(Qt::CaseInsensitive);
@@ -393,7 +439,7 @@ void Catalog::rebuild() {
     // by log2(N) for every filter and sort. Decorate each accepted row once.
     std::stable_sort(sorted.begin(),sorted.end(),[&](const SortEntry &left,const SortEntry &right){
         const auto &a=reverse?right:left,&b=reverse?left:right;
-        if(asText)return order.compare(a.label,b.label)<0;
+        if(asText || (discOrder && a.value==b.value))return order.compare(a.label,b.label)<0;
         return a.value<b.value;
     });
     filtered.reserve(sorted.size());
@@ -415,14 +461,14 @@ void Catalog::upgradeMetadata() {
     }
     if(!sources.isEmpty()){sources.removeDuplicates();importPaths(sources,0,false);}
 }
-List Catalog::lyricsFor(const Map &t) const {
+List Catalog::lyricsFor(const Map &t,QString *source) const {
     if(!str(t,"lyricName").isEmpty()) {
         QSqlQuery q(db);
         q.prepare("SELECT body FROM song_lyrics WHERE id=?");
         q.addBindValue(str(t,"id"));
-        if(q.exec() && q.next())return readLyrics(t,q.value(0).toString());
+        if(q.exec() && q.next())return readLyrics(t,q.value(0).toString(),source);
     }
-    return readLyrics(t);
+    return readLyrics(t,{},source);
 }
 bool Catalog::storeLyrics(const QString &uid,const QString &name,const QString &text) {
     if(!isFile(records.value(uid)) || !db.transaction())return false;
@@ -453,6 +499,14 @@ void Catalog::lyricOffset(const QString &uid,double seconds) {
 void Catalog::rate(const QString &id,int value) {
     if(!records.contains(id)) return;
     records[id]["rating"]=std::clamp(value,0,5);save(id);rebuild();emit updated(id);
+}
+void Catalog::like(const QString &id,bool liked) {
+    if(!isFile(records.value(id)) || flag(records.value(id),"liked")==liked)return;
+    records[id]["liked"]=liked;
+    if(!save(id)) {records[id]["liked"]=!liked;return;}
+    if(smart==15)rebuild();
+    else if(int row=indexOf(id);row>=0)emit dataChanged(index(row),index(row));
+    emit updated(id);
 }
 void Catalog::forget(const QString &id) {
     if(fileOperation || !records.contains(id)) return;
@@ -674,7 +728,7 @@ void Catalog::importPaths(const QStringList &paths,int action,bool monitor) {
             QDirIterator it(root,QDir::AllDirs|QDir::NoDotAndDotDot|QDir::Files|QDir::Readable,QDirIterator::Subdirectories);
             QStringList names,cues;
             CompanionIndex siblings;
-            static const QStringList types{"lrc","srt","vtt","jpg","png","jpeg","webp","bmp"};
+            static const QStringList types{"lrc","srt","vtt","ttml","yrc","jpg","png","jpeg","webp","bmp"};
             while(it.hasNext() && !stop()) {
                 auto f=it.next();
                 if(it.fileInfo().isDir()) {batch.dirs.append(f);continue;}

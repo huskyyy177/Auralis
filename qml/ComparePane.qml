@@ -11,6 +11,13 @@ Item {
     readonly property bool measured:result.duration>0
     readonly property bool narrow:width<760
     readonly property bool tight:width<620
+    property bool batch:false
+    function openBenchmark(ids) {
+        if(session.round)return
+        batch=true
+        if(ids && ids.length)versions.prepare(ids)
+        else if(!versions.ids.length)versions.queue()
+    }
     readonly property var kinds:["diffWave","diffSpectrum","diffHeat","diffNull"]
     // Keep saved plot IDs stable when an edition omits a view.
     readonly property var plotOptions:[
@@ -21,7 +28,8 @@ Item {
         [8,Ui.t("幅值平方相干度","Magnitude-squared coherence")],[9,Ui.t("听觉掩蔽 · NMR","Auditory masking · NMR")],
         [10,Ui.t("增益 · B/A","Gain · B/A")],
         /*@full*/[11,Ui.t("PEAQ · 感知评分","PEAQ · Objective grade")],/*@end*/
-        [12,Ui.t("残差时间线","Residual over time")],[13,Ui.t("三分之一倍频程残差","Residual by third octave")]
+        [12,Ui.t("残差时间线","Residual over time")],[13,Ui.t("三分之一倍频程残差","Residual by third octave")],
+        [14,Ui.t("局部时钟偏差","Local clock skew")],[15,Ui.t("掩蔽误差时间线","Masking over time")]
     ]
     readonly property var names:plotOptions.map(row=>row[1])
     function restoredMode() {
@@ -34,7 +42,7 @@ Item {
     property int polarityIndex:Math.max(0,["detect","correct","invert"].indexOf(result.polarity??"detect"))
     property real manualPpm:result.appliedPpm??0
     readonly property var auditory:result.perception||({})
-    /*@full*/property int gradeIndex:Math.max(0,["off","basic","advanced"].indexOf(result.peaq?.model??"basic"))/*@end*/
+    /*@full*/property int gradeIndex:Math.max(0,["off","basic","advanced","both"].indexOf(result.settings?.peaq??result.peaq?.model??"basic"))/*@end*/
     property real calibration:auditory.fullScaleSpl??92
     property bool align:result.automatic??true
     property bool match:result.match??true
@@ -50,13 +58,15 @@ Item {
         manualPpm=result.appliedPpm??0
         driftIndex=Math.max(0,["fixed","linear","nonlinear"].indexOf(result.drift??"linear"))
         polarityIndex=Math.max(0,["detect","correct","invert"].indexOf(result.polarity??"detect"))
-        /*@full*/gradeIndex=Math.max(0,["off","basic","advanced"].indexOf(p.peaq??"basic"))/*@end*/
+        /*@full*/gradeIndex=Math.max(0,["off","basic","advanced","both"].indexOf(p.peaq??"basic"))/*@end*/
         calibration=p.fullScaleSpl??92;transformSize=result.fftSize??4096
     }
     function choosePlot(i) {mode=i;work.host.saveLayout({mode:i})}
     onMeasuredChanged:{start=0;end=1}
     Connections {target:work.host;function onSyncLayout(){work.mode=work.restoredMode()}}
+    BenchmarkPane {id:versions;anchors.fill:parent;visible:work.batch && !work.session.round;onBack:work.batch=false}
     ColumnLayout {
+        visible:!versions.visible
         anchors.fill:parent;spacing:6
         RowLayout {
             Layout.fillWidth:true;spacing:6
@@ -128,7 +138,7 @@ Item {
                     enabled:work.ready && !App.job.active
                     onClicked:App.runCompare({"auto":work.align,"match":work.match,"offset":work.shift/1000,"anchor":work.anchor,
                         "drift":["fixed","linear","nonlinear"][work.driftIndex],"ppm":work.manualPpm,
-                        /*@full*/"peaq":["off","basic","advanced"][work.gradeIndex],/*@end*/
+                        /*@full*/"peaq":["off","basic","advanced","both"][work.gradeIndex],/*@end*/
                         "fullScaleSpl":work.calibration,"fft":work.transformSize,
                         "polarity":["detect","correct","invert"][work.polarityIndex]})
                 }
@@ -177,13 +187,13 @@ Item {
                     Choice {model:work.names;selectedIndex:work.plotOptions.findIndex(row=>row[0]===work.mode);Layout.preferredWidth:work.tight?168:210;flat:true;onActivated:i=>work.choosePlot(work.plotOptions[i][0])}
                     Item {Layout.fillWidth:true}
                     Num {
-                        visible:work.mode===9 && !work.session.round
+                        visible:(work.mode===9 || work.mode===15) && !work.session.round
                         Layout.preferredWidth:105;value:work.calibration;minimum:60;maximum:120
                         decimals:1;step:1;suffix:"dB SPL";onEdited:n=>work.calibration=n
                     }
                     Txt {visible:fftChoice.visible && !work.narrow;text:"FFT";size:11;color:Ui.dim}
                     Choice {
-                        id:fftChoice;visible:![0,3,4,11,12].includes(work.mode) && !work.session.round
+                        id:fftChoice;visible:![0,3,4,11,12,14].includes(work.mode) && !work.session.round
                         model:[1024,2048,4096,8192,16384,32768];Layout.preferredWidth:work.tight?77:89
                         selectedIndex:model.indexOf(work.transformSize)
                         onActivated:i=>work.transformSize=model[i]
@@ -214,11 +224,11 @@ Item {
                 Trace {
                     id:curve;Layout.fillWidth:true;Layout.fillHeight:true;visible:work.mode>=4 && work.mode!==11
                     rows:(!visible || work.session.round)?[]:work.mode===4?(work.result.anchors||[]):work.mode===9?(work.auditory.bands||[]):
-                        work.mode===12?(work.result.intervals||[]):work.mode===13?(work.result.thirdOctaves||[]):(work.result.response||[])
-                    xKey:work.mode===4 || work.mode===12?"time":"hz";xUnit:xKey==="time"?"s":"Hz"
-                    yKey:["offsetSamples","phase","groupMs","residual","coherence","nmr","gainDb","","residual","residual"][work.mode-4]||"db"
-                    second:work.mode===4?"fitSamples":work.mode===12?"peak":""
-                    unit:[Ui.t("采样","samples"),"°","ms","dBFS","γ²","dB","dB","","dBFS","dBFS"][work.mode-4]||""
+                        work.mode===14?(work.result.clockIntervals||[]):work.mode===15?(work.result.maskTimeline||[]):work.mode===12?(work.result.intervals||[]):work.mode===13?(work.result.thirdOctaves||[]):(work.result.response||[])
+                    xKey:work.mode===4 || work.mode===12 || work.mode>=14?"time":"hz";xUnit:xKey==="time"?"s":"Hz"
+                    yKey:["offsetSamples","phase","groupMs","residual","coherence","nmr","gainDb","","residual","residual","ppm","nmr"][work.mode-4]||"db"
+                    second:work.mode===4?"fitSamples":work.mode===12?"peak":work.mode===14?"trendPpm":work.mode===15?"maxNmr":""
+                    unit:[Ui.t("采样","samples"),"°","ms","dBFS","γ²","dB","dB","","dBFS","dBFS","ppm","dB"][work.mode-4]||""
                     phase:work.mode===5;markers:work.mode===4 || work.mode===9 || work.mode===13
                     floorValue:work.mode===5?-180:work.mode===8?0:NaN
                     ceilingValue:work.mode===5?180:work.mode===8?1:NaN
@@ -229,7 +239,7 @@ Item {
                 /*@full*/
                 PeaqPane {
                     Layout.fillWidth:true;Layout.fillHeight:true;visible:work.mode===11
-                    blind:work.session.round;metrics:blind?({}):work.result.peaq||({})
+                    blind:work.session.round;metrics:blind?({}):work.result.peaq||({});advanced:blind?({}):work.result.peaqAdvanced||({})
                     modelIndex:work.gradeIndex;calibration:work.calibration
                     onModelEdited:i=>work.gradeIndex=i
                     onLevelEdited:n=>work.calibration=n
@@ -244,6 +254,9 @@ Item {
                     text:/*@full*/work.mode===11?("GstPEAQ · "+Ui.t("研究性估计，未经标准符合性认证","Research estimate, no conformance claim")+"   ·   "+Ui.fmt(work.result.peaq?.fullScaleSpl,1)+" dB SPL   ·   48 kHz"):/*@end*/
                          weak?Ui.t("有效对齐点不足。请检查漂移图，或关闭自动对齐并手动输入。","Weak alignment. Check the drift plot or set delay manually."):
                          work.mode===9 && work.calibration!==work.auditory.fullScaleSpl?Ui.t("已更改参考声压级，点击计算对比更新掩蔽结果。","Reference SPL changed. Run Compare to update masking."):
+                         work.mode===14?(work.result.driftLowPpm===undefined?Ui.t("有效锚点不足，无法估计线性趋势区间。","Insufficient anchors for a trend interval."):
+                            Ui.t("线性趋势 ","Linear trend ")+Ui.fmt(work.result.trendPpm,3)+" ppm  ·  95% ≈ ["+Ui.fmt(work.result.driftLowPpm,3)+", "+Ui.fmt(work.result.driftHighPpm,3)+"]  ·  "+Ui.t("覆盖 ","Coverage ")+Ui.fmt(100*work.result.coverage,1)+" %"):
+                         work.mode===15?Ui.t("橙色为最大 NMR，峰值时刻 ","Amber shows maximum NMR. Peak at ")+Ui.time(work.auditory.worstTime||0,true)+"   ·   "+Ui.fmt(work.auditory.maxNmr,2)+" dB":
                          work.mode===12?(work.result.residualPeakFrame===undefined?Ui.t("无非零残差","No nonzero residual"):Ui.t("最大残差 ","Peak residual ")+Ui.db(work.result.residualPeak,2)+" dBFS   ·   "+Ui.fmt(work.result.residualPeakTime,6)+" s   ·   "+Ui.t("采样帧 ","Frame ")+work.result.residualPeakFrame+"  "+(work.result.residualPeakChannel===1?"L":"R")):
                          fftChoice.visible && work.transformSize!==work.result.fftSize?Ui.t("FFT 已更改，点击计算对比更新结果。","FFT changed. Run Compare to update."):
                          work.mode===13?("FFT  "+work.result.fftSize+"  ·  "+Ui.fmt(work.result.binHz,2)+" Hz   ·   "+Ui.t("窄于 3 个频点的频带仅供参考","Bands with fewer than three bins have limited resolution")):
@@ -272,6 +285,7 @@ Item {
                 Item {Layout.fillWidth:true}
                 Btn {visible:work.session.listening;glyph:App.status===1?"pause":"play";flat:true;tip:Ui.t("播放 / 暂停","Play / pause");onClicked:App.toggle()}
                 Btn {visible:work.session.listening;text:Ui.t("退出试听","Leave");onClicked:App.leaveCompare()}
+                Btn {glyph:"list-music";text:work.tight?"":Ui.t("多版本","Versions");tip:Ui.t("批量比较录音和编码版本","Compare recordings and encodings");enabled:!work.session.round;onClicked:work.openBenchmark([])}
                 Btn {visible:!work.host?.rightOpen;text:"ABX";glyph:"panel-right";onClicked:{work.host.rightOpen=true;work.host.saveLayout()}}
                 Btn {
                     glyph:"download";tip:Ui.t("导出对比、盲听记录或对齐音频","Export comparison, trials or aligned audio")

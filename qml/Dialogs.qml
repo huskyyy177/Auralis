@@ -69,10 +69,10 @@ Sheet {
                 Selector {
                     id:format
                     readonly property bool rtp:/^rtp:\/\//i.test(url.text.trim())
-                    model:[Ui.t("自动识别","Auto detect"),rtp?"RTP · L16 · Mono":"PCM · S16LE · Mono",rtp?"RTP · L16 · Stereo":"PCM · S16LE · Stereo"]
+                    model:[Ui.t("自动识别","Auto detect"),rtp?"RTP · L16 · Mono":"PCM · S16LE · Mono",rtp?"RTP · L16 · Stereo":"PCM · S16LE · Stereo"].concat(rtp?["RTP · L24 · Mono","RTP · L24 · Stereo"]:[])
                 }
             }
-            FormLine {visible:format.currentIndex>0;label:Ui.t("采样率","Sample rate");Selector {id:rate;model:["8000","16000","22050","24000","32000","44100","48000","96000"];selectedIndex:6}}
+            FormLine {visible:format.currentIndex>0;label:Ui.t("采样率","Sample rate");Selector {id:rate;model:["8000","16000","22050","24000","32000","44100","48000","88200","96000","176400","192000"];selectedIndex:6}}
             FormLine {label:Ui.t("启动预缓冲","Startup buffer")
                 Selector {
                     id:prebuffer;property var values:[20,40,80,120,200,350,500,800]
@@ -80,12 +80,12 @@ Sheet {
                     selectedIndex:Ui.first(values,App.prefs.streamBuffer)
                 }
             }
-            Note {visible:format.rtp && format.currentIndex>0;text:Ui.t("示例 rtp://0.0.0.0:5004。L16 使用网络字节序，支持静态负载 10 / 11 或动态负载 96–127。","Example rtp://0.0.0.0:5004. L16 uses network byte order with payload types 10 / 11 or 96–127.")}
+            Note {visible:format.rtp && format.currentIndex>0;text:Ui.t("示例 rtp://0.0.0.0:5004。L16 / L24 使用网络字节序及动态负载 96–127。L16 另支持 44.1 kHz 静态负载 10 / 11。","Example rtp://0.0.0.0:5004. L16 / L24 use network byte order and dynamic types 96–127. L16 also supports static types 10 / 11 at 44.1 kHz.")}
             Note {text:Ui.t("支持 HTTP(S)、Icecast、TCP、UDP 和 RTP。接收 SDRX 的裸 PCM 时，请与发送端保持采样率、位深和声道数一致。地址会保存到本地会话，请勿填写敏感凭据。","Supports HTTP(S), Icecast, TCP, UDP and RTP. For SDRX raw PCM, match the rate, sample type and channel count. Addresses are retained locally. Omit sensitive credentials.")}
             function submit() {
                 if(!/^(https?|rtp|udp|tcp|icecast):\/\//i.test(url.text.trim())){dialog.problem=Ui.t("请输入有效的音频地址","Enter a stream URL");return false}
                 App.setting("streamBuffer",prebuffer.values[prebuffer.currentIndex])
-                App.openStream(url.text,format.currentIndex?Number(rate.currentText):0,format.currentIndex===1?1:2)
+                App.openStream(url.text,format.currentIndex?Number(rate.currentText):0,format.currentIndex%2?1:2,format.rtp && format.currentIndex>=3?24:16)
             }
         }
     }

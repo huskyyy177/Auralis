@@ -42,11 +42,12 @@ def deploy_docs():
         name = f"docs/Guide.{lang}.md"
         copy_file(BUILD / "lite-ui" / name, name)
     copy_file(ROOT / "docs/Accuracy.html", "docs/Accuracy.html")
+    copy_file(ROOT / "docs/Validation-1.3.md", "docs/Validation-1.3.md")
     for record in (ROOT / "docs/accuracy").glob("*.json"):
         copy_file(record, Path("docs/accuracy") / record.name)
     for name in ("Accuracy.cpp", "DsdChecks.cpp"):
         copy_file(ROOT / "tests" / name, "tests/" + name)
-    remote = "https://github.com/huskyyy177/Auralis/blob/v1.2.0/docs/"
+    remote = "https://github.com/huskyyy177/Auralis/blob/main/docs/"
     accuracy = (ROOT / "docs/Accuracy.md").read_text(encoding="utf-8")
     for file in ("Engineering.md", "Validation-1.2.md"):
         accuracy = accuracy.replace(f"]({file})", f"]({remote}{file})")
@@ -82,13 +83,13 @@ def notices():
         "| FFmpeg 8.1.4 | Audio build for Windows x64, LGPL 3 or later. Uses avformat-62, avcodec-62, "
         "avutil-60 and swresample-6. See audio/FFmpeg-LGPL-3.txt. | "
         "[Source](https://ffmpeg.org/releases/ffmpeg-8.1.4.tar.xz) · "
-        "[Build options](https://github.com/huskyyy177/Auralis/blob/v1.2.0/tools/lite-codecs.sh) |\n"
+        "[Build options](https://github.com/huskyyy177/Auralis/blob/main/tools/lite-codecs.sh) |\n"
         "| libwebp 1.6.0 | WebP cover art decoder, BSD. See audio/libwebp/COPYING. | "
         "[Source](https://chromium.googlesource.com/webm/libwebp/) |\n"
         "| zlib & winpthreads | Audio runtime dependencies. See audio/zlib/LICENSE and winpthreads.txt. | "
         "[zlib](https://zlib.net/) · [mingw-w64](https://www.mingw-w64.org/) |\n", text)
     text += "\nAudio library build instructions and upstream package versions are in the " \
-            "[Lite build guide](https://github.com/huskyyy177/Auralis/blob/v1.2.0/docs/Lite.md).\n"
+            "[Lite build guide](https://github.com/huskyyy177/Auralis/blob/main/docs/Lite.md).\n"
     write("licenses/SOURCES.md", text)
 
 
@@ -111,7 +112,7 @@ def main():
         "Qt6QuickControls2Basic.dll", "qml/QtCore/qmldir", "Qt6Qml.dll", "tls/qschannelbackend.dll",
         "avformat-62.dll", "avcodec-62.dll", "avutil-60.dll", "swresample-6.dll", "libwebpdecoder-3.dll",
         "licenses/audio/libwebp/COPYING", "licenses/audio/FFmpeg-LGPL-3.txt", "licenses/winpthreads.txt",
-        "docs/Accuracy.html", "docs/Guide.zh.md", "docs/Guide.en.md", "sdk/auralis_analysis.h"
+        "docs/Accuracy.html", "docs/Validation-1.3.md", "docs/Guide.zh.md", "docs/Guide.en.md", "sdk/auralis_analysis.h"
     ):
         if not (APP / name).is_file():
             raise FileNotFoundError(f"Missing Lite runtime component {name}")

@@ -238,6 +238,61 @@ List LocalAI::recent() const {
     for(const auto &item:history)rows.append(item.summary);
     return rows;
 }
+Map LocalAI::evidence(const QString &id) const {
+    if(id.isEmpty())return {};
+    Map context{{"id",id}};
+    List sources,events;
+    if(str(labels,"id")==id && labels.contains("groups")) {
+        List tags;
+        int groupIndex=0;
+        const QStringList names{"source","instrument","style","mood"};
+        for(const auto &group:labels.value("groups").toList()) {
+            const auto choices=group.toList();
+            if(groupIndex==1)context["instruments"]=choices.mid(0,5);
+            if(!choices.isEmpty()) {
+                auto tag=choices.first().toMap();tag["group"]=names.value(groupIndex++);tags.append(tag);
+            } else ++groupIndex;
+        }
+        context["tags"]=tags;sources.append("CLAP");
+    }
+    if(f0 && f0->id==id && !f0->points.empty()) {
+        sources.append("RMVPE");
+        // Up to 96 time slices. Preserve the highest-salience voiced point
+        // inside each slice so a short vocal event is not averaged away.
+        const int stride=std::max(10,int((f0->points.size()+95)/96));
+        for(int i=0;i<int(f0->points.size());i+=stride) {
+            const int end=std::min(i+stride,int(f0->points.size()));
+            int best=-1;
+            for(int j=i;j<end;++j)if(f0->points[j].hz>0 && (best<0 || f0->points[j].score>f0->points[best].score))best=j;
+            if(best<0)continue;
+            const auto p=f0->points[best];
+            const auto at=f0->origin+best*.01;
+            events.append(Map{{"kind","voice"},{"source","RMVPE"},{"from",std::max(at-.05,f0->origin)},
+                {"to",std::min(at+.05,f0->origin+f0->length)},{"value",p.hz},{"score",p.score}});
+        }
+    }
+    if(noteEvents && noteEvents->id==id && !noteEvents->events.empty()) {
+        sources.append("Basic Pitch");
+        const int stride=std::max(1,int((noteEvents->events.size()+95)/96));
+        for(int i=0;i<int(noteEvents->events.size());i+=stride) {
+            auto note=noteEvents->at(i);
+            events.append(Map{{"kind","notes"},{"source","Basic Pitch"},{"from",note["start"]},{"to",note["end"]},
+                {"value",note["hz"]},{"score",note["score"]}});
+        }
+    }
+    if(str(transcript,"id")==id) {
+        sources.append("Whisper");
+        auto segments=transcript.value("segments").toList();
+        const int stride=std::max(1,int((segments.size()+95)/96));
+        for(int i=0;i<int(segments.size());i+=stride) {
+            const auto row=segments[i].toMap();
+            events.append(Map{{"kind","speech"},{"source","Whisper"},{"from",row.value("time")},{"to",row.value("end")},
+                {"value",number(row,"end")-number(row,"time")}});
+        }
+    }
+    context["events"]=events;context["sources"]=sources;
+    return context;
+}
 Map LocalAI::result(const QString &ticket,const QString &operation) const {
     for(const auto &item:history) {
         if(str(item.summary,"operation")!=operation || (!ticket.isEmpty() && str(item.summary,"ticket")!=ticket))continue;

@@ -11,6 +11,7 @@ QStringList activeNodes(const Map &config);
 int nodeCode(const QString &key);
 struct DspTap {
     virtual ~DspTap()=default;
+    virtual void before(int) {}
     virtual void observe(int code,const float *pcm,int frames,int channels,int latency)=0;
 };
 struct MeterTap final:DspTap {

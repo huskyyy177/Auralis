@@ -4,7 +4,7 @@ import Auralis
 
 Box {
     id:pane
-    readonly property var readings:App.nodes
+    readonly property var readings:App.compare.round?({}):App.nodes
     readonly property var stages:readings.stages||[]
     readonly property var names:stages.map(row=>row.name)
     readonly property var labels:names.map(key=>Ui.nodeName(key))
@@ -21,9 +21,27 @@ Box {
         length=Math.max(.01,readings.to-offsetSec)
         multi=readings.channels>2
         fft=readings.fft??4096
+        const pair=readings.pair||{}
+        reference=chain.includes(pair.a)?pair.a:"source"
+        response=chain.includes(pair.b)?pair.b:"output"
+        pairChannel=pair.channel||1
+        testTone=(readings.toneHz||0)>0
+        if(testTone)toneHz=readings.toneHz
     }
     property int a:0
     property int b:Math.max(0,stages.length-1)
+    readonly property var chain:["source"].concat(App.nodeKeys).concat(["output"])
+    readonly property var chainNames:chain.map(key=>Ui.nodeName(key))
+    property string reference:"source"
+    property string response:"output"
+    property int pairChannel:1
+    property bool testTone:false
+    property real toneHz:App.current.generator?.freq??997
+    readonly property var pair:readings.pair||({})
+    onChainChanged:{
+        if(!chain.includes(reference))reference="source"
+        if(!chain.includes(response))response="output"
+    }
     property int display:0
     property bool multi:false
     onStagesChanged:{a=0;b=Math.max(0,stages.length-1)}
@@ -37,7 +55,9 @@ Box {
                 primary:true;glyph:"play";text:Ui.t("分析各节点","Analyze chain")
                 enabled:!App.job.active && !!App.current.type && !Ui.live(App.current) && !App.compare.round && (pane.scope!==1 || App.to>App.from)
                 onClicked:App.runNodes({from:pane.scope===1?App.from:pane.scope===2?App.position:pane.scope===3?pane.offsetSec:0,
-                    duration:pane.scope===1?Math.min(600,App.to-App.from):pane.length,fft:pane.fft,multichannel:pane.multi})
+                    duration:pane.scope===1?Math.min(600,App.to-App.from):pane.length,fft:pane.fft,multichannel:pane.multi,
+                    pairA:pane.reference,pairB:pane.response,pairChannel:pane.multi?pane.pairChannel:Math.min(2,pane.pairChannel),
+                    toneHz:pane.testTone?pane.toneHz:0})
             }
         }
         RowLayout {
@@ -49,6 +69,20 @@ Box {
             Choice {model:[512,1024,2048,4096,8192,16384,32768,65536];selectedIndex:model.indexOf(pane.fft);onActivated:i=>pane.fft=model[i];Layout.preferredWidth:92}
             Item {Layout.fillWidth:true}
             Btn {visible:App.current.channels>2 && App.current.channels<=8;flat:true;active:pane.multi;text:App.current.channels+" CH";onClicked:pane.multi=!pane.multi}
+        }
+        RowLayout {
+            Layout.fillWidth:true;spacing:7
+            Txt {text:"A";color:Ui.accent;strong:true}
+            Choice {model:pane.chainNames;selectedIndex:pane.chain.indexOf(pane.reference);onActivated:i=>pane.reference=pane.chain[i];Layout.fillWidth:true;Layout.preferredWidth:110}
+            Txt {text:"→  B";color:Ui.amber;strong:true}
+            Choice {model:pane.chainNames;selectedIndex:pane.chain.indexOf(pane.response);onActivated:i=>pane.response=pane.chain[i];Layout.fillWidth:true;Layout.preferredWidth:110}
+            Choice {model:Array.from({length:pane.multi?Math.max(2,Math.min(8,App.current.channels||2)):2},(_,i)=>"CH "+(i+1));selectedIndex:Math.min(model.length,pane.pairChannel)-1;onActivated:i=>pane.pairChannel=i+1;Layout.preferredWidth:79}
+            Btn {flat:true;text:"THD+N";active:pane.testTone;onClicked:pane.testTone=!pane.testTone}
+        }
+        RowLayout {
+            visible:pane.testTone;Layout.fillWidth:true
+            Num {value:pane.toneHz;minimum:1;maximum:(App.current.rate||48000)*.49;step:1;decimals:2;suffix:"Hz";onEdited:n=>pane.toneHz=n}
+            Txt {Layout.fillWidth:true;wrapMode:Text.Wrap;size:11;color:Ui.amber;text:Ui.t("仅适用于已知纯音。取选定声道前 3 秒，最多 384000 帧。","Known sine tests only. First 3 s of this channel, up to 384,000 frames.")}
         }
         Txt {
             Layout.fillWidth:true;wrapMode:Text.Wrap;elide:Text.ElideNone;size:11
@@ -89,25 +123,47 @@ Box {
             titles:[Ui.t("节点","Node"),"RMS","dBTP","LUFS","Δ dB",Ui.t("残差 dBFS","Null dBFS")].concat(pane.narrow?[]:[Ui.t("相似度","Similarity"),"PDC"])
             formatter:(k,v,o)=>k==="name"?Ui.nodeName(v):Ui.fmt(v,k==="latencySamples"?0:k==="similarity"?5:2)
         }
+        ColumnLayout {
+            visible:pane.ready && !!pane.readings.toneHz;Layout.fillWidth:true
+            Section {Layout.fillWidth:true;text:Ui.freq(pane.readings.toneHz||0)+"  ·  CH "+(pane.pair.channel||1);hint:Ui.t("无有效单音时留空","Blank for invalid reference")}
+            MetricTable {
+                model:pane.stages;Layout.fillWidth:true;Layout.preferredHeight:Math.max(98,Math.min(240,(count+1)*rowHeight+5))
+                columns:["name","distortionDb","thdnDb","sinad","snr"];titles:[Ui.t("节点","Node"),"THD dB","THD+N dB","SINAD dB","SNR dB"]
+                formatter:(k,v,o)=>k==="name"?Ui.nodeName(v):Ui.fmt(v,3)
+            }
+        }
+        Section {
+            visible:pane.ready && !!pane.pair.a;Layout.fillWidth:true
+            text:Ui.nodeName(pane.pair.a||"source")+"  →  "+Ui.nodeName(pane.pair.b||"output")+"   ·   CH "+(pane.pair.channel||1)
+            hint:"Δ PDC   "+Ui.fmt(pane.pair.latencyDifferenceSamples,0)+" smp"
+        }
+        StatStrip {
+            visible:pane.ready && !!pane.pair.a;Layout.fillWidth:true;compact:true
+            values:[[Ui.t("差分","Null"),Ui.db(pane.pair.residualDbfs,2),"dBFS",Ui.accent],[Ui.t("增益","Gain"),Ui.db(pane.pair.gainDb,2),"dB"],[Ui.t("相似度","Similarity"),Ui.fmt(pane.pair.similarity,5),""]]
+        }
         RowLayout {
             visible:pane.ready;Layout.fillWidth:true
-            Choice {model:[Ui.t("平均频谱","Mean spectrum"),Ui.t("电平时间线","RMS over time")];selectedIndex:pane.display;onActivated:i=>{pane.display=i;chart.resetZoom()}}
+            Choice {model:[Ui.t("平均频谱","Mean spectrum"),Ui.t("电平时间线","RMS over time"),Ui.t("差分频谱","Null spectrum"),Ui.t("传递相位","Phase"),Ui.t("相干度","Coherence"),Ui.t("频带增益","Gain")];selectedIndex:pane.display;onActivated:i=>{pane.display=i;chart.resetZoom()}}
             Item {Layout.fillWidth:true}
-            Rectangle {width:12;height:2;color:Ui.accent}
-            Choice {model:pane.labels;selectedIndex:pane.a;onActivated:i=>pane.a=i;Layout.preferredWidth:Math.min(160,pane.width*.26)}
-            Rectangle {width:12;height:2;color:Ui.amber}
-            Choice {model:pane.labels;selectedIndex:pane.b;onActivated:i=>pane.b=i;Layout.preferredWidth:Math.min(160,pane.width*.26)}
+            Rectangle {visible:pane.display<2;width:12;height:2;color:Ui.accent}
+            Choice {visible:pane.display<2;model:pane.labels;selectedIndex:pane.a;onActivated:i=>pane.a=i;Layout.preferredWidth:Math.min(160,pane.width*.26)}
+            Rectangle {visible:pane.display<2;width:12;height:2;color:Ui.amber}
+            Choice {visible:pane.display<2;model:pane.labels;selectedIndex:pane.b;onActivated:i=>pane.b=i;Layout.preferredWidth:Math.min(160,pane.width*.26)}
         }
         Trace {
             id:chart;visible:pane.ready
             Layout.fillWidth:true;Layout.preferredHeight:Math.max(206,pane.height*.37)
-            rows:(pane.display?pane.readings.timeline:pane.readings.spectrum)||[]
-            xKey:pane.display?"time":"hz";xUnit:pane.display?"s":"Hz"
-            yKey:pane.names[pane.a]||"source";second:pane.names[pane.b]||"output";unit:"dBFS"
+            rows:(pane.display>1?pane.readings.transfer:pane.display?pane.readings.timeline:pane.readings.spectrum)||[]
+            xKey:pane.display===1?"time":pane.display===2?"residualHz":"hz";xUnit:pane.display===1?"s":"Hz";logAxis:pane.display!==1
+            yKey:pane.display>1?["residualDbfs","phase","coherence","gainDb"][pane.display-2]:(pane.names[pane.a]||"source")
+            second:pane.display<2?(pane.names[pane.b]||"output"):""
+            unit:["dBFS","dBFS","dBFS","°","","dB"][pane.display]
+            phase:pane.display===3
+            floorValue:pane.display===3?-180:pane.display===4?0:NaN;ceilingValue:pane.display===3?180:pane.display===4?1:NaN
         }
         Txt {
             visible:pane.ready;Layout.fillWidth:true;wrapMode:Text.Wrap;elide:Text.ElideNone;size:11;color:Ui.muted
-            text:Ui.t("RMS、残差均为 dBFS。增益、残差和相似度以原始信号为参考。PDC 为累计补偿采样数。","RMS and residual are in dBFS. Gain, residual and cosine similarity reference the input. PDC is cumulative latency in samples.")
+            text:pane.display>=2?Ui.t("曲线取上次分析的 A、B。每组显示 A 最强的频点，差分显示最大残差。相干度至少需要两窗。","Last measured A and B. Strongest A bin per group or maximum null. Coherence requires at least two windows."):Ui.t("RMS、残差均为 dBFS。增益、残差和相似度以原始信号为参考。PDC 为累计补偿采样数。","RMS and residual are in dBFS. Gain, residual and cosine similarity reference the input. PDC is cumulative latency in samples.")
         }
     }
 }

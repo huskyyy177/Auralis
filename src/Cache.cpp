@@ -17,7 +17,7 @@ QByteArray unpack(const QByteArray &bytes) {
     return data;
 }
 namespace {
-constexpr quint32 formatVersion=8;
+constexpr quint32 formatVersion=10;
 template<class T> void saveVector(QDataStream &out,const std::vector<T> &x) {
     out<<quint32(x.size()); if(!x.empty())out.writeRawData(reinterpret_cast<const char*>(x.data()),x.size()*sizeof(T));
 }
@@ -54,9 +54,9 @@ bool Analysis::store(const QString &file) const {
        <<number(track,"offset")<<number(track,"duration")<<track.value("generator").toMap()<<options<<stats<<rate<<n<<hop<<begin<<end<<frames<<stride;
     saveVector(out,wave);saveVector(out,bandIntegral);
     for(const auto *v:{&exact,&spectrum,&psd,&left,&right,&histogram,&cepstrum,&autocorr,&crosscorr,&bands,&rms,&peak,
-                       &moment,&shortTerm,&psr,&centroid,&flux,&pitch,&chroma,&mfcc}) saveVector(out,*v);
-    out<<silence<<clips<<chords<<beats<<sections<<onsets<<spatial;
-    saveImage(out,heat);saveImage(out,mel);saveImage(out,similarity);
+                       &moment,&shortTerm,&psr,&centroid,&flux,&pitch,&chroma,&mfcc,&stereoCorr,&stereoWidth,&phaseBins,&bass,&midrange,&treble,&flatnessHistory}) saveVector(out,*v);
+    out<<silence<<clips<<chords<<beats<<sections<<onsets<<spatial<<diagnostics;
+    saveImage(out,heat);saveImage(out,mel);saveImage(out,similarity);saveImage(out,multi);
     if(out.status()!=QDataStream::Ok) return false;
     auto packed=compressCache(payload);
     return !packed.isEmpty() && writeBytes(file,packed);
@@ -88,10 +88,12 @@ Report Analysis::load(const QString &file,const Map &track,const Map &options) {
     if(p->n<256 || p->n>65536 || p->rate<1000 || p->rate>1536000 || p->stride<1 || p->frames<1 || !loadVector(in,p->wave) ||
         !loadVector(in,p->bandIntegral) || p->bandIntegral.size()!=size_t(p->n/2+2)) return {};
     for(auto *v:{&p->exact,&p->spectrum,&p->psd,&p->left,&p->right,&p->histogram,&p->cepstrum,&p->autocorr,&p->crosscorr,&p->bands,
-                 &p->rms,&p->peak,&p->moment,&p->shortTerm,&p->psr,&p->centroid,&p->flux,&p->pitch,&p->chroma,&p->mfcc})
+                 &p->rms,&p->peak,&p->moment,&p->shortTerm,&p->psr,&p->centroid,&p->flux,&p->pitch,&p->chroma,&p->mfcc,&p->stereoCorr,&p->stereoWidth,&p->phaseBins,&p->bass,&p->midrange,&p->treble,&p->flatnessHistory})
         if(!loadVector(in,*v)) return {};
-    in>>p->silence>>p->clips>>p->chords>>p->beats>>p->sections>>p->onsets>>p->spatial;
-    if(!loadImage(in,p->heat) || !loadImage(in,p->mel) || !loadImage(in,p->similarity) ||
+    in>>p->silence>>p->clips>>p->chords>>p->beats>>p->sections>>p->onsets>>p->spatial>>p->diagnostics;
+    if(!loadImage(in,p->heat) || !loadImage(in,p->mel) || !loadImage(in,p->similarity) || !loadImage(in,p->multi) || p->multi.isNull() ||
+       p->stereoCorr.size()!=p->stereoWidth.size() || p->bass.size()!=p->midrange.size() ||
+       p->bass.size()!=p->treble.size() || p->bass.size()!=p->flatnessHistory.size() ||
        in.status()!=QDataStream::Ok || p->wave.empty() || p->spectrum.size()!=size_t(p->n/2+1)) return {};
     p->selectBand(number(options,"low"),number(options,"high"));
     p->pyramid(); return p;

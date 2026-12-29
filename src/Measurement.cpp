@@ -1,59 +1,30 @@
 #include "Analysis.h"
+#include "ToneMetrics.h"
 #include "Acoustics.h"
 #include <numeric>
-#include <mutex>
 
 namespace audio {
 namespace {
 using DSignal=std::vector<double>;
 using Phasor=std::complex<double>;
-struct Tone {
-    double f,amplitude=0,phase=0;
-    void fit(DSignal &v,int hz) {
-        // Least squares with an explicit sine/cosine Gram matrix. Arbitrary
-        // non-integer cycles are valid. Subtract the fitted tone in-place.
-        double cc=0,ss=0,cs=0,cx=0,sx=0;
-        Phasor unit=std::polar(1.,tau*f/hz),z{1,0};
-        for(double x:v) {
-            double c=z.real(),s=z.imag();
-            cc+=c*c;ss+=s*s;cs+=c*s;cx+=c*x;sx+=s*x;
-            z*=unit;
-        }
-        const double det=cc*ss-cs*cs;
-        if(std::abs(det)<1e-12) return;
-        double a=(ss*cx-cs*sx)/det,b=(cc*sx-cs*cx)/det;
-        amplitude=std::hypot(a,b);phase=std::atan2(a,b);
-        z={1,0};
-        for(double &x:v) {x-=a*z.real()+b*z.imag();z*=unit;}
-    }
-};
 double energy(const DSignal &x) {return std::inner_product(x.begin(),x.end(),x.begin(),0.)/std::max<size_t>(1,x.size());}
 void transfer(Map &result,const Samples &l,const Samples &r,int hz,bool impulse,int skipped=0) {
     int n=1;while(n<int(l.size()) && n<524288) n*=2;
     if(n<64) return;
     std::vector<Phasor> L(n/2+1),R(n/2+1);
-#ifdef AURALIS_FFTW
-    double *time=fftw_alloc_real(n);
-    fftw_complex *bins=fftw_alloc_complex(n/2+1);
-    fftw_plan plan=nullptr;
-    if(time && bins) {std::lock_guard guard(plannerLock());plan=fftw_plan_dft_r2c_1d(n,time,bins,FFTW_ESTIMATE);}
-    if(!plan) {fftw_free(time);fftw_free(bins);result["error"]="FFTW allocation failed";return;}
-    for(int c=0;c<2;++c) {
-        const Samples &x=c?r:l;
-        for(int i=0;i<n;++i) time[i]=i<int(x.size())?x[i]:0.;
-        fftw_execute(plan);
-        for(int i=0;i<=n/2;++i) (c?R:L)[i]=Phasor(bins[i][0],bins[i][1]);
+    try {
+        PrecisionFourier transform(n);
+        for(int c=0;c<(impulse?1:2);++c) {
+            const auto &x=c?r:l;
+            const auto count=std::min(n,int(x.size()));
+            auto *time=transform.input();
+            std::copy_n(x.begin(),count,time);
+            std::fill(time+count,time+n,0.);
+            std::copy_n(transform.forwardBuffer(),n/2+1,(c?R:L).begin());
+        }
+    } catch(const std::exception &error) {
+        result["error"]=QString::fromUtf8(error.what());return;
     }
-    {std::lock_guard guard(plannerLock());fftw_destroy_plan(plan);}
-    fftw_free(time);fftw_free(bins);
-#else
-    Fourier transform(n);Samples block(n);Bins tmp(n/2+1);
-    for(int c=0;c<2;++c) {
-        const auto &x=c?r:l;
-        std::copy_n(x.begin(),std::min(n,int(x.size())),block.begin());
-        transform.forward(block.data(),tmp.data()); std::copy(tmp.begin(),tmp.end(),(c?R:L).begin());
-    }
-#endif
     List response;
     double maxValue=0;
     for(auto z:L) maxValue=std::max(maxValue,std::abs(z));
@@ -107,12 +78,16 @@ static void impulseMetrics(Map &result,Samples &single,int hz,const Map &params,
 static Map runMeasurement(const Map &t,const Map &params,const JobPtr &job,Samples *output) {
     int kind=integer(params,"type");
     QString micError;
-    const auto mic=kind>=2?readMicrophone(params,micError):List{};
+    const auto mic=kind>=2?readCalibration(params,"mic",micError):List{};
+    if(!micError.isEmpty())return {{"error",micError}};
+    const auto device=kind>=2?readCalibration(params,"interface",micError):List{};
     if(!micError.isEmpty())return {{"error",micError}};
     if(job->checkpoint())return {};
     auto prepareResponse=[&](Map &result,int rate) {
-        calibrateMicrophone(result,mic,params);
+        applyCalibration(result,mic,params,"mic");
+        applyCalibration(result,device,params,"interface");
         if(result.contains("error"))return;
+        if(kind==3)result["loopbackReady"]=!loopbackProfile(result).isEmpty();
         resonanceAnalysis(result,params);
         result.insert(correction(result.value("response").toList(),{},params,rate));
         result["eqBandLimit"]=integer(params,"bands",8);
@@ -155,47 +130,7 @@ static Map runMeasurement(const Map &t,const Map &params,const JobPtr &job,Sampl
     }
     job->percent=15;
     if(kind==0 || kind==1) {
-        if(f*count/hz<5. || (kind==1 && std::abs(g-f)<3.*hz/count)) return {{"error","Frequency resolution"}};
-        Tone fundamental{f};
-        fundamental.fit(x,hz);
-        double sig=fundamental.amplitude*fundamental.amplitude*.5;
-        if(sig<1.e-14) return {{"error","No reference tone"}};
-        if(kind==1) {
-            Tone second{g};second.fit(x,hz);
-            sig+=.5*second.amplitude*second.amplitude;
-            result["level2"]=db(second.amplitude);
-        }
-        double dc=std::accumulate(x.begin(),x.end(),0.)/count;
-        for(auto &v:x) v-=dc;
-        double residual=energy(x);
-        List components;
-        double distortion=0;
-        std::vector<double> frequencies;
-        if(kind==0) {
-            for(int i=2;i<=12 && i*f<.5*hz;++i) frequencies.push_back(i*f);
-        } else {
-            for(auto v:{std::abs(f-g),f+g,std::abs(2*f-g),std::abs(2*g-f),2*f+g,2*g+f}) {
-                if(v<=0 || v>=.5*hz || std::abs(v-f)<1.e-6 || std::abs(v-g)<1.e-6) continue;
-                if(std::none_of(frequencies.begin(),frequencies.end(),[v](double x){return std::abs(x-v)<1.e-6;})) frequencies.push_back(v);
-            }
-        }
-        for(auto v:frequencies) {
-            if(job->checkpoint()) return {};
-            Tone h{v};h.fit(x,hz);
-            distortion+=.5*h.amplitude*h.amplitude;
-            components.append(Map{{"frequency",v},{"db",db(h.amplitude)},{"dbc",db(h.amplitude/fundamental.amplitude)}});
-        }
-        double noise=energy(x);
-        result["measurementBandHz"]=List{0.,.5*hz};result["excludeDc"]=true;
-        result["window"]="Rectangular";result["method"]="Least squares, fundamental RMS reference";
-        result["level"]=db(fundamental.amplitude);
-        result["phase"]=fundamental.phase*180./pi;result["dc"]=dc;
-        result["distortion"]=100.*std::sqrt(distortion/sig);
-        result["distortionDb"]=db(std::sqrt(distortion/sig));
-        result["thdn"]=100.*std::sqrt(residual/sig);result["thdnDb"]=db(std::sqrt(residual/sig));
-        result["sinad"]=-db(std::sqrt(residual/sig));result["snr"]=-db(std::sqrt(noise/sig));
-        result["components"]=components;
-        result["verifiedLevel"]=fundamental.amplitude>maxValue*.25;
+        result.insert(toneMetrics(x,hz,f,kind==1?g:0.,params,job));
     } else if(kind==2 || kind==4) {
         auto single=kind==4?deconvolve(left,right,hz,job):Samples(x.begin(),x.end());
         if(job->checkpoint())return {};
@@ -224,7 +159,17 @@ static Map runMeasurement(const Map &t,const Map &params,const JobPtr &job,Sampl
 }
 
 Map testSignal(const Map &t,const Map &params,const JobPtr &job,Samples *impulse) {
-    try{return runMeasurement(t,params,job,impulse);}
+    try{
+        auto result=runMeasurement(t,params,job,impulse);
+        if(!job->stop() && !result.contains("error")) {
+            result["acquisition"]=flag(params,"liveSweep")?"deviceCapture":str(t,"type")=="tone" || flag(params,"useGenerator")?"digitalGenerator":"recording";
+            result["recordedUtc"]=QDateTime::currentDateTimeUtc().toString(Qt::ISODate);
+            result["physicalAccuracyVerified"]=false;
+            result["inputFormat"]=str(t,"codec");
+            result["inputRate"]=integer(t,"rate");
+        }
+        return result;
+    }
     catch(const std::exception &x){return {{"error",QString::fromUtf8(x.what())}};}
 }
 }

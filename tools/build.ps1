@@ -78,7 +78,7 @@ if ($Deploy) {
             'qml\QtCore\qmldir','AuralisVst.exe','AuralisMcp.exe','AuralisGpu.exe','AuralisPeaq.dll','analyzers\dynamics\AuralisDynamics.exe','analyzers\dynamics\analyzer.json','msvcp140_atomic_wait.dll',
             'onnxruntime.dll','onnxruntime_providers_shared.dll','DirectML.dll',
             'docs\Accuracy.md','docs\Accuracy.html','docs\accuracy\itu.json','docs\accuracy\ebu.json','docs\accuracy\bench.json',
-            'licenses\SOURCES.md','licenses\CC-BY-NC-4.0.txt','docs\MCP.md','docs\Validation-1.2.md',
+            'licenses\SOURCES.md','licenses\CC-BY-NC-4.0.txt','docs\MCP.md','docs\Validation-1.2.md','docs\Validation-1.3.md',
             'third_party\gstpeaq\COPYING','third_party\gstpeaq\CMakeLists.txt','third_party\gstpeaq\stream.c','third_party\gstpeaq\PORT.md',
             'sdk\auralis_analysis.h','sdk\README.md','sdk\example\Dynamics.cpp','sdk\example\analyzer.json',
             'mcp\auralis_client.py','mcp\codex.toml','mcp\servers.json',

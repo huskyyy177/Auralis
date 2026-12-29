@@ -25,9 +25,16 @@ class MaskingAnalysis {
     std::array<Powers,bands> spread{};
     double norm=0.,release=0.,lsd=0.,weight=0.,total=0.,maximum=-180.,worst=0.,calibration=0.;
     qint64 cells=0,above=0;
+    struct Slice {
+        double sum=0.,max=-180.,worst=0.,hz=0.,weight=0.,lsd=0.;
+        int count=0,above=0;
+    };
+    double begin=0.,interval=.1;
+    std::vector<Slice> slices;
     std::vector<int> band;
 public:
-    MaskingAnalysis(int rate,int n,int hop,double spl);
+    MaskingAnalysis(int rate,int n,int hop,double spl,double from=0.,double duration=0.);
+    List timeline() const;
     void addChannel(int channel,const Bins &a,const Bins &b,const Bins &diff);
     void advance(double time);
     Map result() const;

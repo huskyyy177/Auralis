@@ -12,7 +12,7 @@ Item {
     readonly property bool done:!!s.frames
     Connections {target:Ui.shell;function onSyncLayout(){quality.tab=App.layouts["4"]?.tab||0}}
     function showPanel(name){
-        const i=["overview","signal","channels","music","events","dynamics","spatial","extensions"].indexOf(name==="matrix"?"spatial":name)
+        const i=["overview","signal","channels","music","events","dynamics","spatial","extensions","diagnostics"].indexOf(name==="matrix"?"spatial":name)
         if(i<0)return
         tab=i
         if(i===6 && pane.item)pane.item.view=name==="matrix"?1:0
@@ -76,9 +76,14 @@ Item {
                 anchors.fill:parent;anchors.margins:1;spacing:0
                 RowLayout {
                     Layout.fillWidth:true;Layout.margins:8;spacing:4
+                    Choice {
+                        visible:quality.width<=825;Layout.fillWidth:true;model:sections.model;selectedIndex:quality.tab
+                        onActivated:i=>{quality.tab=i;Ui.shell.saveLayout({tab:i})}
+                    }
                     Repeater {
-                        model:Ui.en?["Overview","Signal","Channels","Music","Events","Dynamics","Spatial","Plug-ins"]:["质量概览","信号统计","声道","音乐特征","事件","动态","空间","插件"]
-                        Btn {required property string modelData;required property int index;text:modelData;flat:true;active:index===quality.tab;onClicked:{quality.tab=index;Ui.shell.saveLayout({tab:index})}}
+                        id:sections
+                        model:Ui.en?["Overview","Signal","Channels","Music","Events","Dynamics","Spatial","Plug-ins","Diagnose"]:["质量概览","信号统计","声道","音乐特征","事件","动态","空间","插件","诊断"]
+                        Btn {required property string modelData;required property int index;visible:quality.width>825;text:modelData;flat:true;active:index===quality.tab;onClicked:{quality.tab=index;Ui.shell.saveLayout({tab:index})}}
                     }
                     Item{Layout.fillWidth:true}
                     Txt {visible:quality.done && quality.width>945;text:Ui.time(quality.s.length,true)+"  ·  "+Ui.rate(quality.s.rate);numeric:true;size:10;color:Ui.muted;Layout.rightMargin:6}
@@ -89,7 +94,7 @@ Item {
                     Loader {
                         id:pane
                         anchors.fill:parent;active:quality.done || quality.tab===7
-                        sourceComponent:[overview,metrics,channels,music,events,dynamics,spatial,external][quality.tab]
+                        sourceComponent:[overview,metrics,channels,music,events,dynamics,spatial,external,diagnosis][quality.tab]
                     }
                     ColumnLayout {
                         visible:!quality.done && quality.tab!==7
@@ -103,6 +108,7 @@ Item {
     }
     Component {id:spatial;SpatialPane {}}
     Component {id:external;AnalyzerPane {}}
+    Component {id:diagnosis;Item {DiagnosticsPane {anchors.fill:parent;anchors.margins:11}}}
     Component {
         id:overview
         ScrollColumn {

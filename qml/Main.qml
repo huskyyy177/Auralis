@@ -38,8 +38,8 @@ ApplicationWindow {
     property bool leaving:false
     property bool managingWindows:false
     property bool controlsFocus:activeFocusItem && (activeFocusItem instanceof TextInput || activeFocusItem instanceof TextEdit)
-    property bool popupActive:(page===0 && !!workspace.item?.showingSearch) || trackDetails.visible || handbook.visible || accuracyPanel.visible || /*@full*/localAi.visible || /*@end*/settings.visible || dialogs.opened || organizer.visible || actions.opened || chooseFormat.visible || marked.visible
-    readonly property var libraryFocus:page===0 && workspace.item?.focused?.id?workspace.item.focused:null
+    property bool popupActive:playlistChooser.visible || albumBrowser.visible || (listening && !!playerLayer.item?.panelActive) || (!listening && page===0 && !!workspace.item?.showingSearch) || lyricEditor.visible || trackDetails.visible || handbook.visible || accuracyPanel.visible || /*@full*/localAi.visible || /*@end*/settings.visible || dialogs.opened || organizer.visible || actions.opened || chooseFormat.visible || marked.visible
+    readonly property var libraryFocus:!listening && page===0 && workspace.item?.focused?.id?workspace.item.focused:null
     readonly property var selectedTrack:libraryFocus||App.current
     property bool restoring:false
     property var pageLayout:App.layouts[String(page)]||{}
@@ -51,6 +51,37 @@ ApplicationWindow {
     property var saveFilters:[]
     property var pickFilters:[]
     property bool ready:false
+    property bool listening:false
+    function openListening() {
+        if(!active)activate(win)
+        notice.close()
+        listening=true
+        if(playerLayer.item)playerLayer.item.forceActiveFocus()
+    }
+    function closeListening() {listening=false;workspace.forceActiveFocus()}
+    function playSong(uid) {
+        if(uid===App.current.id && !App.compare.listening)App.play()
+        else App.enqueue(uid,2)
+        if(App.prefs.openPlayer)openListening()
+    }
+    function collect(ids){playlistChooser.pick(ids)}
+    function openAlbum(track){albumBrowser.showTrack(track)}
+    PlaylistSheet {id:playlistChooser}
+    AlbumSheet {id:albumBrowser}
+    function editLyrics(){lyricEditor.edit()}
+    LyricEditor {id:lyricEditor}
+    function showModeMenu(anchor) {transport.modeMenu(anchor)}
+    function showLoopMenu(anchor) {transport.loopMenu(anchor)}
+    function openMini(captions=false) {
+        mini.display(captions)
+    }
+    Connections {
+        target:App.library
+        function onImportFinished(action,ids,error,cancelled) {
+            if(!cancelled && action===4 && ids.length && App.prefs.openPlayer && App.current.type==="file" && App.current.id===ids[0])
+                win.openListening()
+        }
+    }
     property int menuIndex:-1
     readonly property string audioFilter:Ui.t("音频和列表","Audio and playlists")+" ("+App.extensionsList().map(function(x){return "*."+x}).join(" ")+")"
     readonly property string allFilter:Ui.t("所有文件 (*)","All files (*)")
@@ -65,6 +96,7 @@ ApplicationWindow {
     function gotoPage(i) {
         if(i<0 || i>7)return
         if(i<5) {
+            if(listening)closeListening()
             App.setting("space",i)
             if(!active)activate(win)
             return
@@ -77,6 +109,35 @@ ApplicationWindow {
             w.restoreLayout()
         }
         activate(w)
+    }
+    function browseCollection(group,value) {
+        if(!value || App.compare.round)return
+        const uid=App.current.id
+        gotoPage(0)
+        Qt.callLater(()=>{
+            if(win.page!==0 || !workspace.item || App.compare.round)return
+            workspace.item.applySearch({group:group,value:value,sort:group===2?16:1,reverse:false})
+            if(App.library.indexOf(uid)>=0)workspace.item.setRows([uid])
+        })
+    }
+    function reviewFinding(row) {
+        if(App.compare.round)return
+        const uid=App.current.id
+        const a=row.from,b=row.to,kind=row.view
+        if(row.scope!=="whole"){App.selectRange(a,b);App.seek(Math.max(0,a-.15))}
+        else App.selectRange(0,0)
+        gotoPage(3)
+        Qt.callLater(()=>{
+            if(!workspace.item || win.page!==3 || App.current.id!==uid || !App.duration)return
+            workspace.item.kindIndex=Math.max(0,Ui.offlineKinds.indexOf(kind))
+            const pad=Math.max(.6,(b-a)*.35)
+            workspace.item.view(Math.max(0,(a-pad)/App.duration),Math.min(1,(b+pad)/App.duration))
+        })
+    }
+    function compareVersions(ids) {
+        gotoPage(5)
+        const tool=tools.find(t=>t && t.page===5)
+        if(tool)tool.compareVersions(ids)
     }
     function restoreTools() {
         if(App.prefs.space>=5) {
@@ -237,6 +298,10 @@ ApplicationWindow {
             act(Ui.t("导出布局…","Export layout…"),"download",()=>saveAs("layout","json")),
             act(Ui.t("恢复当前布局","Reset current layout"),"rotate-ccw",()=>resetLayout())]
         if(i===2)return [
+            act(Ui.t("沉浸播放","Immersive player"),"disc-3",()=>openListening(),"Alt+2"),
+            act(Ui.t("播放工作台","Player workspace"),"audio-lines",()=>gotoPage(1),"Ctrl+Alt+2"),
+            act(Ui.t("迷你播放器","Mini player"),"panels-top-left",()=>openMini(),"Ctrl+Shift+M"),
+            act(Ui.t("桌面歌词","Desktop lyrics"),"align-justify",()=>openMini(true),"Ctrl+Shift+L"),{},
             act(Ui.t("播放 / 暂停","Play / pause"),"play",()=>App.toggle(),"Space"),
             act(Ui.t("停止","Stop"),"square",()=>App.stop(),"S"),
             act(Ui.t("上一首","Previous"),"skip-back",()=>App.next(-1),"Ctrl+←"),
@@ -282,7 +347,7 @@ ApplicationWindow {
     Component.onCompleted:{Ui.shell=win;ready=true;restoreLayout();Qt.callLater(restoreWindows);Qt.callLater(restoreTools)}
     onPageChanged:if(ready)Qt.callLater(restoreLayout)
     onClosing: {
-        saveLayout();rememberWindows();leaving=true
+        saveLayout();rememberWindows();leaving=true;mini.close()
         for(let t of tools.slice())if(t)t.close()
         App.persist()
         let windows=floating.slice()
@@ -293,7 +358,7 @@ ApplicationWindow {
         function onMessage(text) {if(win.activeOwner()===win){notice.text=text;notice.open()}}
         function onRequestPage(page) {win.gotoPage(page)}
         function onRequestSettings() {win.openSettings()}
-        function onProjectLoaded() {win.restoreLayout();win.restoreWindows();win.restoreTools()}
+        function onProjectLoaded() {win.listening=false;win.restoreLayout();win.restoreWindows();win.restoreTools()}
     }
     FileDialog {
         id:files;objectName:"audioPicker"
@@ -307,7 +372,7 @@ ApplicationWindow {
         property string trackId:""
         fileMode:FileDialog.OpenFile
         title:Ui.t("导入歌词","Import lyrics")
-        nameFilters:[Ui.t("歌词和字幕","Lyrics and captions")+" (*.lrc *.txt *.srt *.vtt)","LRC (*.lrc)","TXT (*.txt)","SRT / WebVTT (*.srt *.vtt)"]
+        nameFilters:[Ui.t("歌词和字幕","Lyrics and captions")+" (*.lrc *.ttml *.yrc *.txt *.srt *.vtt)","LRC (*.lrc)","TTML / YRC (*.ttml *.yrc)","TXT (*.txt)","SRT / WebVTT (*.srt *.vtt)"]
         onAccepted:App.importLyrics(trackId,selectedFile)
     }
     TrackDetails {id:trackDetails}
@@ -380,6 +445,7 @@ ApplicationWindow {
     Notice {id:notice;bottomSpace:win.page===0?176:116}
     Component {id:toolFactory;ToolWindow{}}
     ColumnLayout {
+        visible:!win.listening
         anchors.fill:parent;spacing:0
         Rectangle {
             Layout.fillWidth:true;Layout.preferredHeight:39;color:Ui.panel
@@ -431,7 +497,7 @@ ApplicationWindow {
                         ink:active?Ui.accent:hovered?Ui.ink:Ui.muted
                         Layout.preferredWidth:implicitWidth+(win.compact?0:6)
                         Layout.preferredHeight:32
-                        onClicked:win.gotoPage(index)
+                        onClicked:if(index===1)win.openListening();else win.gotoPage(index)
                         Layout.leftMargin:index===5?(win.narrow?8:19):0
                         Rectangle {visible:index===5;anchors.verticalCenter:parent.verticalCenter;x:win.narrow?-5:-11;width:1;height:21;color:Ui.rim}
                         Rectangle {visible:index>=5 && win.tools.some(t=>t && t.page===index);width:4;height:4;radius:2;color:Ui.accent;anchors.horizontalCenter:parent.horizontalCenter;anchors.bottom:parent.bottom}
@@ -474,27 +540,36 @@ ApplicationWindow {
                 SplitView.preferredWidth:264
             }
         }
-        Transport {Layout.fillWidth:true;Layout.preferredHeight:win.height<760?99:110}
+        Transport {id:transport;Layout.fillWidth:true;Layout.preferredHeight:win.height<760?99:110}
     }
     SidePeek {
-        visible:!win.leftOpen && win.pageLayout.autoHide!==false
+        visible:!win.listening && !win.leftOpen && win.pageLayout.autoHide!==false
         y:split.y;height:split.height;anchors.left:parent.left
         panelWidth:Ui.clamp(win.pageLayout.left||236,204,365)
         panel:Component{Sources{}}
         onPin:{win.leftOpen=true;win.saveLayout()}
     }
     SidePeek {
-        visible:!win.rightOpen && win.pageLayout.autoHide!==false;rightEdge:true
+        visible:!win.listening && !win.rightOpen && win.pageLayout.autoHide!==false;rightEdge:true
         y:split.y;height:split.height;anchors.right:parent.right
         panelWidth:Ui.clamp(win.pageLayout.right||264,235,400)
         panel:Component{Inspector{}}
         onPin:{win.rightOpen=true;win.saveLayout()}
     }
+    Loader {
+        id:playerLayer
+        anchors.fill:parent
+        active:win.listening
+        focus:active
+        source:"ListeningPage.qml"
+        onLoaded:item.forceActiveFocus()
+    }
+    MiniPlayer {id:mini}
     DropArea {
         id:drop
         anchors.fill:parent
         property bool lyrics:false
-        function isLyrics(urls){return urls.length===1 && /\.(lrc|srt|vtt|txt)$/i.test(urls[0].toString())}
+        function isLyrics(urls){return urls.length===1 && /\.(lrc|ttml|yrc|srt|vtt|txt)$/i.test(urls[0].toString())}
         onEntered:event=>lyrics=event.hasUrls && isLyrics(event.urls)
         onDropped: event=>{
             if(!event.hasUrls)return
@@ -526,8 +601,12 @@ ApplicationWindow {
     Shortcut {sequence:"Ctrl+E";enabled:!win.popupActive;onActivated:win.openDialog("render")}
     Shortcut {sequence:"Ctrl+,";onActivated:win.openSettings()}
     Shortcut {sequence:"Ctrl+B";onActivated:App.changeDsp("bypass",!App.dsp.bypass)}
-    Shortcut {sequence:"Ctrl+1";onActivated:{win.leftOpen=!win.leftOpen;win.saveLayout()}}
-    Shortcut {sequence:"Ctrl+2";onActivated:{win.rightOpen=!win.rightOpen;win.saveLayout()}}
+    Shortcut {sequence:"Ctrl+1";enabled:!win.listening;onActivated:{win.leftOpen=!win.leftOpen;win.saveLayout()}}
+    Shortcut {sequence:"Ctrl+2";enabled:!win.listening;onActivated:{win.rightOpen=!win.rightOpen;win.saveLayout()}}
+    Shortcut {sequence:"Ctrl+Alt+2";enabled:!win.popupActive;onActivated:win.gotoPage(1)}
+    Shortcut {sequence:"Ctrl+D";enabled:!win.popupActive && !win.controlsFocus && App.current.type==="file" && !App.compare.round;onActivated:win.collect([App.current.id])}
+    Shortcut {sequence:"Ctrl+Shift+M";enabled:!win.popupActive;onActivated:win.openMini()}
+    Shortcut {sequence:"Ctrl+Shift+L";enabled:!win.popupActive;onActivated:win.openMini(true)}
     Shortcut {sequence:"F1";enabled:!win.popupActive;onActivated:win.openHandbook()}
     Shortcut {sequence:"F5";enabled:!win.popupActive;onActivated:App.analyzeNow(false,true)}
     Shortcut {sequence:"F11";onActivated:win.toggleFullscreen()}
@@ -543,17 +622,17 @@ ApplicationWindow {
     Shortcut {sequence:"Right";enabled:!win.controlsFocus && !win.popupActive;onActivated:App.seek(App.position+5)}
     Shortcut {
         sequence:"Ctrl+A"
-        enabled:win.page===0 && !win.controlsFocus && !win.popupActive && App.library.count>0
+        enabled:!win.listening && win.page===0 && !win.controlsFocus && !win.popupActive && App.library.count>0
         onActivated:workspace.item.selectVisible()
     }
     Shortcut {
         sequence:"Escape"
         readonly property bool selection:win.page===0 && !win.controlsFocus && !!workspace.item?.selected?.length
-        enabled:!win.popupActive && (selection || win.fullScreenMode)
-        onActivated:if(selection)workspace.item.setRows([]);else win.showNormal()
+        enabled:!win.controlsFocus && !win.popupActive && (win.listening || selection || win.fullScreenMode)
+        onActivated:if(win.listening)playerLayer.item.back();else if(selection)workspace.item.setRows([]);else win.showNormal()
     }
     Instantiator {
         model:8
-        delegate:Shortcut {required property int index;sequence:"Alt+"+(index+1);enabled:!win.popupActive;onActivated:win.gotoPage(index)}
+        delegate:Shortcut {required property int index;sequence:"Alt+"+(index+1);enabled:!win.popupActive;onActivated:if(index===1)win.openListening();else win.gotoPage(index)}
     }
 }

@@ -150,7 +150,7 @@ Box {
                         else if(side.tab===1)App.playHistory(row.index)
                         else if(side.tab===2) {App.seek(row.t.from);if(row.t.to>row.t.from)App.selectRange(row.t.from,row.t.to)}
                     }
-                    onDoubleClicked:mouse=>{if(mouse.button===Qt.LeftButton && side.tab===0)App.play()}
+                    onDoubleClicked:mouse=>{if(mouse.button===Qt.LeftButton && side.tab===0){App.play();if(App.prefs.openPlayer)Ui.shell.openListening()}}
                     Tip {visible:pointer.containsMouse && row.t.path!==undefined && row.t.type==="file";text:row.t.path||""}
                 }
                 Btn {

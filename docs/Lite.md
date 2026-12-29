@@ -1,18 +1,21 @@
-# Auralis Lite 1.2.0
+# Auralis Lite 1.3.0
 
-**Windows x64** · [下载 Lite 便携包，25.6 MiB](https://github.com/huskyyy177/Auralis/releases/download/v1.2.0/Auralis-1.2.0-Lite-win-x64.zip) · [同版全部下载](https://github.com/huskyyy177/Auralis/releases/tag/v1.2.0) · [测量记录](Validation-1.2.md)
+**Windows x64** · `Auralis-1.3.0-Lite-win-x64.zip` · [已发布版本](https://github.com/huskyyy177/Auralis/releases) · [验证记录](Validation-1.3.md)
 
 只需要播放、分析、对比、调音和声学测量时，选择 Lite 即可。将整个 ZIP 解压到可写目录，运行 `AuralisLite\AuralisLite.exe`。无需安装 Python、Qt、FFmpeg、AI 模型或 CUDA。保留 EXE 旁的 DLL 和子目录。
 
 按 **Ctrl+O** 打开音频，**F5** 计算整曲。**Alt+6**、**Alt+7** 和 **Alt+8** 分别打开音频对比、DSP 和测量窗口。**F1** 打开随包的 18 章中英文手册。首次显示合成参考信号，默认静音。播放、直通或现场扫频前请先调低硬件音量。
 
-![Auralis Lite 1.2.0 设置与工作区](screens/lite.png)
+按 **Alt+2** 进入播放页。黑胶、方形封面、双语逐词歌词、打点编辑、歌词查找、喜欢、队列、交叉淡化和桌面歌词在 Lite 中均可使用。**A** 打开专辑，**Ctrl+D** 将当前歌曲加入歌单，**V** 切换频谱和波形，**L** 歌词独显，**Q** 显示队列。按 **Ctrl+Alt+2** 打开播放工作台。
+
+![两版共有的沉浸播放页](screens/listening.png)
 
 ## 选择版本
 
 | 功能 | Lite | 完整版 |
 |---|---|---|
-| 主包大小 | 25.6 MiB，解压后约 63.8 MiB | [985.8 MiB](https://github.com/huskyyy177/Auralis/releases/download/v1.2.0/Auralis-1.2.0-win-x64.zip) |
+| 入口 | `AuralisLite.exe` | `Auralis.exe` |
+| 按声音查重、自动诊断、多版本与时钟、DSP 性能和参数包络 | 支持 | 支持 |
 | 曲库、歌词、封面、播放、标签和导出 | 支持 | 支持 |
 | 实时仪表、时频分析、响度、真峰、动态、空间音频 | 支持 | 支持 |
 | 亚采样对齐、时钟漂移、极性、差分、相位与群延迟、ABX | 支持 | 支持 |
@@ -20,7 +23,7 @@
 | 相似检索 | MFCC、速度与峰均比 | 另有 CLAP 和 MERT 模型 |
 | 感知评价 | Bark 掩蔽、NMR、加权对数谱距离 | 另有 PEAQ Basic / Advanced 研究估计 |
 | 文字找歌、声音标签、分轨、模型音符与音高识别、语音转录 | 无 | 支持 |
-| AI 控制、MCP 桥接进程和后台分析服务 | 无 | [28 个 MCP 工具](MCP.md) |
+| AI 控制、MCP 桥接进程和后台分析服务 | 无 | [31 个 MCP 工具](MCP.md) |
 | 推理运行库 | 无 | 内含 CPU 和 DirectML，可选 CUDA 13 |
 
 Lite 移除了神经网络评分和模型推理。常规节奏、调性、和弦和频谱峰值分析使用信号处理算法，可以继续使用。CLAP 效果器采用音频插件协议，和声音检索模型是两项独立功能。两版都可加载外部插件，请只安装可信组件。
@@ -63,7 +66,7 @@ python -B -X utf8 tools/package.py --lite
 | 音频、图像及压缩库 | [MSYS2 UCRT64](https://repo.msys2.org/mingw/ucrt64/) 的 libogg 1.3.6、libvorbis 1.3.7、Opus 1.6.1、LAME 3.100、libwebp 1.6.0、zlib 1.4 |
 | 构建工具 | [MSYS2](https://repo.msys2.org/msys/x86_64/) 的 GNU Make 4.4.1，仅用于编译 |
 
-参阅 [Python 输入清单](https://github.com/huskyyy177/Auralis/blob/v1.2.0/tools/lite-codecs.py) 和 [FFmpeg 构建参数](https://github.com/huskyyy177/Auralis/blob/v1.2.0/tools/lite-codecs.sh)。Qt、FFTW、ASIO、音频依赖等各自受上游条款约束。随包 `licenses` 目录含组件说明和许可，FFTW 与 ASIO 使用 GPL 选项。
+参阅 [Python 输入清单](https://github.com/huskyyy177/Auralis/blob/main/tools/lite-codecs.py) 和 [FFmpeg 构建参数](https://github.com/huskyyy177/Auralis/blob/main/tools/lite-codecs.sh)。Qt、FFTW、ASIO、音频依赖等各自受上游条款约束。随包 `licenses` 目录含组件说明和许可，FFTW 与 ASIO 使用 GPL 选项。
 
 ### 编译边界
 
@@ -71,6 +74,6 @@ python -B -X utf8 tools/package.py --lite
 
 ## English quick start
 
-[Download Lite for Windows x64](https://github.com/huskyyy177/Auralis/releases/download/v1.2.0/Auralis-1.2.0-Lite-win-x64.zip). Extract the entire folder and run **AuralisLite.exe**. Press **Ctrl+,** to select English under 常规 → 界面语言. Use **Ctrl+O** to open audio, **F5** to analyze it and **F1** to read the Lite guide. The Lite and full editions keep separate libraries and settings by default.
+Find the Lite package for Windows x64 on [Releases](https://github.com/huskyyy177/Auralis/releases). Extract the entire folder and run **AuralisLite.exe**. Press **Ctrl+,** to select English under 常规 → 界面语言. Use **Ctrl+O** to open audio, **Alt+2** for the vinyl player and synced lyrics, **F5** to analyze it and **F1** to read the Lite guide. The Lite and full editions keep separate libraries and settings by default.
 
 Lite retains playback, signal analysis, time alignment, drift compensation, ABX, auditory masking, room measurements, EQ, effects and the analyzer SDK. It omits AI models, inference, PEAQ and MCP. For these features, install the full edition in its own folder. The CUDA add-on works only with the full edition.

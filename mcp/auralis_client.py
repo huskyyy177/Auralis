@@ -41,7 +41,7 @@ class Client:
             self.server = self.request("initialize", {
                 "protocolVersion": "2025-11-25",
                 "capabilities": {},
-                "clientInfo": {"name": "auralis-example", "version": "1.2.0"}
+                "clientInfo": {"name": "auralis-example", "version": "1.3.0"}
             })
             self.request("notifications/initialized", notification=True)
         except BaseException:

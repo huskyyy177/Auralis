@@ -53,6 +53,7 @@ Object fft=numbers({512,1024,2048,4096,8192,16384,32768,65536});
 Object window=count(0,5,"0 Hann, 1 Hamming, 2 Blackman-Harris, 3 flat top, 4 rectangular, 5 Blackman");
 Object channel=count(0,4,"0 full mix, 1 left, 2 right, 3 mid, 4 side");
 Object micPath=text("Absolute local microphone calibration file. First two columns Hz and relative dB. Affects in-band magnitude and EQ only.",4096);
+Object interfacePath=text("Absolute local audio interface loopback curve, Hz and relative dB. Applied independently from mic calibration.",4096);
 Object micCurve=choice("response correction","Subtract manufacturer response (default) or add a supplied correction.");
 Object destination=choice("current queue A B","Choose a silent current track, append, or assign a comparison slot");
 Object biquad=obj({{"on",boolean},{"hz",numeric(5,96000)},{"db",numeric(-24,24)},{"q",numeric(.1,30)},{"shape",count(0,7)}},{"hz","db"});
@@ -80,9 +81,9 @@ Array definitions() {
         {{"scope",choice("track selection markers batch scales")},{"ids",array(text(),4096,1)},{"force",boolean},
          {"analysisFft",fft},{"analysisWindow",window},{"overlap",numbers({1,2,4,8})},{"analysisChannel",channel},{"silentDb",numeric(-100,-20)},{"ambix",boolean}});
     add("report","Read metrics or a paginated table from the active result. Omit table for a compact summary listing available tables. Tables include response, anchors, decay, channelInfo and batch entries. clipSamples is the full-scale sample count.",
-        page({{"source",choice("track selection batch compare measure abx markers live nodes extension samples")},{"table",text("Table name from tables",80)},{"ticket",text("Require this completed ticket")}}),{},true);
+        page({{"source",choice("track selection batch duplicates benchmark compare measure abx markers live nodes performance extension samples")},{"table",text("Table name from tables",80)},{"ticket",text("Require this completed ticket")}}),{},true);
     add("series","Read numeric arrays. For compare use wave (aligned envelopes), spectrum (A, B and residual) or heat (residual map). Bins are zero based. For maps supply one column.",
-        page({{"source",choice("track selection live compare measure")},{"ticket",text("Require a matching analysis, comparison or measurement ticket")},{"name",choice("spectrum psd left right histogram cepstrum autocorr crosscorr bands rms peak moment shortTerm psr centroid flux pitch chroma mfcc wave heat mel cqt morlet hold before octaves centers frequencies impulse")},{"column",count(0,9999999)}}),{"name"},true);
+        page({{"source",choice("track selection live compare measure")},{"ticket",text("Require a matching analysis, comparison or measurement ticket")},{"name",choice("spectrum psd left right histogram cepstrum autocorr crosscorr bands rms peak moment shortTerm psr centroid flux pitch chroma mfcc wave heat multi mel cqt morlet stereoWidth stereoCorr phaseBins bass midrange treble flatnessHistory hold before octaves centers frequencies impulse")},{"column",count(0,9999999)}}),{"name"},true);
     add("samples","Decode a bounded float PCM window asynchronously. track/A/B keep the original channels. compare returns aligned L/R pairs for A, B and A minus B. Specify absolute frame OR seconds, default first available. Poll jobs then report(source=samples,table=pcm,ticket=...).",
         {{"source",choice("track A B compare")},{"from",time},{"frame",numeric(0,700000000000.,"Zero-based frame on the source or comparison A grid",true)},
          {"frames",count(1,32768,"Default 1024")},{"ticket",text("Optional comparison ticket for source=compare")}});
@@ -91,32 +92,41 @@ Array definitions() {
     add("compare","Compare the assigned A and B tracks. Positive offset reads B later. drift is fixed, linear (default) or nonlinear. Read report(source=compare) when finished.",
         {{"auto",boolean},{"match",boolean},{"anchor",time},{"offset",numeric(-20,20,"Manual seconds")},{"ppm",numeric(-5000,5000,"Manual skew")},
          {"drift",choice("fixed linear nonlinear")},{"fft",numbers({1024,2048,4096,8192,16384,32768})},{"polarity",choice("detect correct invert")},
-         {"peaq",choice("off basic advanced","GstPEAQ objective grade estimate. A is the reference. Default basic. Research use, no conformance claim.")},
+         {"peaq",choice("off basic advanced both","GstPEAQ objective grade estimate. A is the reference. Default basic. Research use, no conformance claim.")},
          {"fullScaleSpl",numeric(60,120,"SPL of a full-scale sine for masking and PEAQ, default 92 dB")}});
+    add("diagnose","Query measured audio events by Chinese/English keywords, e.g. all bass rises, 1-3 s RMS above -24 dBFS, 00:01-00:03 70-110 Hz > -18 dBFS, phase, pitch, silence. Arbitrary bands are display-cell peak estimates. Inspect filters in the summary. Uses existing track analysis and optionally current local model evidence for this track. Read table=events. No new model jobs or changes.",
+        page({{"query",text("Omit for quality findings",512)},{"table",choice("events tags sources intents instruments")},{"models",boolean},{"ticket",text()}}),{},true);
+    add("duplicates","Find potential duplicate recordings by acoustic similarity in the specified library IDs, within a two-second duration window. Returns review candidates, never edits files. Read report(source=duplicates,table=pairs).",
+        {{"ids",array(text({},96),4096,2)},{"minimum",numeric(.70,.99)}},{"ids"});
+    add("benchmark","Compare versions or recordings on one time grid. First library ID is the reference. Read report(source=benchmark), including entries, anchors, changes, relativeClocks and bands. Excludes low-confidence results from ranking.",
+        {{"ids",array(text({},96),65,2)},{"metric",choice("nullDepth nmr weightedLsd basicOdg advancedOdg")},{"match",boolean},
+         {"drift",choice("linear nonlinear")},{"fft",numbers({1024,2048,4096,8192,16384,32768})},{"polarity",choice("detect correct invert")},
+         {"peaq",choice("off basic advanced both")},{"fullScaleSpl",numeric(60,120)}},{"ids"});
     add("abx","Read statistics, switch A/B/null monitoring or run blinded trials. Starting audio requires playback permission. X is never disclosed during a trial.",
         {{"action",choice("stats listenA listenB null listenX start answerA answerB abort reset leave")}},{"action"});
     add("measure","Run tone, intermodulation, room impulse or two-channel transfer measurement. Input is the current file or the signal generator. Use report(source=measure).",
         {{"method",choice("tone dual impulse transfer deconvolve")},{"useGenerator",boolean},{"freq",hz},{"end",hz},{"from",time},{"duration",numeric(.05,30.)},
-        {"channel",channel},{"calibrated",boolean},{"splOffset",numeric(-200,200)},{"lengthM",numeric(1.,100.)},{"widthM",numeric(1.,100.)},
+        {"harmonics",count(2,32)},{"bandLowHz",numeric(0,384000)},{"bandHighHz",numeric(1,384000)},
+        {"interfacePath",interfacePath},{"interfaceCurve",micCurve},{"channel",channel},{"calibrated",boolean},{"splOffset",numeric(-200,200)},{"lengthM",numeric(1.,100.)},{"widthM",numeric(1.,100.)},
         {"heightM",numeric(1.,50.)},{"temperatureC",numeric(-20,50)},{"targetTilt",numeric(-6,6)},{"eqMaxHz",numeric(50,24000)},
         {"micPath",micPath},{"micCurve",micCurve},{"bands",count(1,16)},{"maxBoost",numeric(0,6)},{"arrivalMs",numeric(0,30000)}},{"method"});
     add("sweep","Room sweep with two clock synchronization pilots. plan is silent. render exports a 48 kHz stereo WAV. recording analyzes the current recorded WAV with matching settings. start plays sound and captures a microphone on desktop only. Requires playback and capture permission. Check levels with the listener first.",
         {{"action",choice("plan render recording start")},{"inputDevice",text()},{"outputDevice",text()},
-         {"micPath",micPath},{"micCurve",micCurve},{"speaker",choice("left right both")},{"channel",count(1,3,"Microphone channel: 1 left, 2 right, 3 mid")},
+         {"interfacePath",interfacePath},{"interfaceCurve",micCurve},{"micPath",micPath},{"micCurve",micCurve},{"speaker",choice("left right both")},{"channel",count(1,3,"Microphone channel: 1 left, 2 right, 3 mid")},
          {"sweepSeconds",numeric(2,12)},{"tailSeconds",numeric(.5,6)},{"level",numeric(-48,-18,"Peak dBFS, default -24. Hardware adds the app volume attenuation.")},
          {"from",time},{"lengthM",numeric(1.,100.)},{"widthM",numeric(1.,100.)},{"heightM",numeric(1.,50.)},
          {"temperatureC",numeric(-20,50)},{"targetTilt",numeric(-6,6)},{"eqMaxHz",numeric(50,24000)},{"maxBoost",numeric(0,6)},{"bands",count(1,16)}},{"action"});
     add("transport","Control playback when granted. Stop and pause are always available. Seeking is in seconds. No device or volume changes.",
         {{"action",choice("play pause stop seek next previous")},{"time",time}},{"action"});
     add("live","Inspect or configure real-time taps. 0 source, 1 after DSP, 2 pre-output. Read auralis_series(source=live) for arrays.",
-        {{"tap",count(0,2)},{"node",text("An active DSP node key instead of tap. Plugin monitoring needs playback.",96)},{"fft",fft},{"window",window},{"channel",channel},{"average",count(0,2)},{"smooth",numeric(0,600)},{"reset",boolean}});
+        {{"profile",boolean},{"resetProfile",boolean},{"tap",count(0,2)},{"node",text("An active DSP node key instead of tap. Plugin monitoring needs playback. Use profile to enable timing and report(source=performance) to read it.",96)},{"fft",fft},{"window",window},{"channel",channel},{"average",count(0,2)},{"smooth",numeric(0,600)},{"reset",boolean}});
     add("capture","List local input/output devices or start microphone/loopback monitoring with explicit desktop permission. Stop with transport.",
         {{"action",choice("devices microphone loopback")},{"device",text()}},{"action"});
     add("view","Show a desktop workspace. Standalone sessions have no windows.",
         {{"page",choice("library player live offline quality compare dsp measurement ai")},
-         {"detail",text("Optional panel, e.g. spatial or extensions (quality), nodes (dsp), drift or groupDelay (compare), waterfall or eqPreview (measurement), cqt (offline), separate (ai).",48)}},{"page"});
+         {"detail",text("Optional panel, e.g. spatial or extensions (quality), nodes, envelopes or performance (dsp), drift or groupDelay (compare), waterfall or eqPreview (measurement), cqt (offline), separate (ai).",48)}},{"page"});
     add("dsp","Read current DSP settings, or patch safe built-in parameters atomically. Use get first to discover parameters. External paths and binary plugin state are excluded.",
-        {{"action",choice("get set applyEq undoEq")},{"parameters",Object{{"type","object"},{"description","Keys from get, such as bypass, gain, preamp, peq, peaks, filter or order"},{"maxProperties",64}}},
+        {{"action",choice("get set applyEq undoEq")},{"parameters",Object{{"type","object"},{"description","Keys from get, such as bypass, gain, preamp, peq, peaks, filter or order. Patch envelopes by lane, e.g. {\"envelopes\":{\"preamp\":[{\"time\":0,\"value\":-3},{\"time\":10,\"value\":0}]}}. Up to 256 points per lane in source seconds (0-86400). See envelopeParams for ranges. Use [] to clear one lane."},{"maxProperties",64}}},
          {"peaks",array(biquad,16)}},{"action"});
     add("correction","Fit parametric EQ to the last response or local Hz/dB CSV. Optional target curve, tilt in dB/octave. Review report(source=measure, table=eqBands) before applying.",
         {{"responsePath",text({},4096)},{"targetPath",text({},4096)},{"headphones",boolean},{"targetTilt",numeric(-6,6)},
@@ -127,7 +137,9 @@ Array definitions() {
         {{"action",choice("list run")},{"id",text({},64)},{"from",time},{"duration",time},
          {"parameters",Object{{"type","object"},{"maxProperties",24},{"additionalProperties",numeric(-1.e9,1.e9)}}}},{"action"});
     add("nodes","Analyze synchronized DSP stages offline over a time range. Names are source, module names from dsp.get, effect:<slot>, and output. Read report(source=nodes).",
-        {{"nodes",array(text({},96),32,1)},{"multichannel",boolean},{"from",time},{"duration",numeric(.01,600.)},{"fft",fft}});
+        {{"nodes",array(text({},96),32,1)},{"pairA",text({},96)},{"pairB",text({},96)},{"pairChannel",count(1,8)},
+         {"toneHz",numeric(1,384000,"Known test tone only. First 3 seconds, at most 384000 frames.")},{"harmonics",count(2,32)},
+         {"bandLowHz",numeric(0,384000)},{"bandHighHz",numeric(1,384000)},{"multichannel",boolean},{"from",time},{"duration",numeric(.01,600.)},{"fft",fft}});
     add("ai","Run local AI on a library file. Default track is current. Separation writes to a new export folder. Check jobs and ai_result.",
         {{"operation",choice("tags similar terms index separate notes voice speech")},{"id",text()},{"query",text()},{"mert",boolean},{"indexedOnly",boolean},
          {"language",text({},20)},{"roformer",boolean},{"four",boolean},{"from",time},{"length",time},{"compute",count(0,3,"0 Auto, 1 CPU, 2 DirectML, 3 CUDA")},
@@ -138,7 +150,7 @@ Array definitions() {
     add("jobs","Get active, recently finished and import/AI tasks. Use ticket for one task. Control a specific running job by its ticket.",
         {{"action",choice("status pause resume cancel prioritize")},{"ticket",text()}});
     add("export","Save data in a new local file in the granted export folder. No overwrites. Audio rendering and large reports run as jobs.",
-        {{"source",choice("track selection batch compare measure markers audio live nodes extension notes voice speech residual alignedA alignedB impulse","residual, alignedA and alignedB export stereo float32 WAV over the measured overlap. impulse saves the latest measured IR as mono float WAV.")},{"format",choice("json csv html pdf svg wav flac alac aac mp3 opus vorbis mid srt lrc vtt txt")},
+        {{"source",choice("track selection batch duplicates benchmark compare measure markers audio live nodes performance loopback extension notes voice speech residual alignedA alignedB impulse","residual, alignedA and alignedB export stereo float32 WAV over the measured overlap. impulse saves the latest measured IR as mono float WAV.")},{"format",choice("json csv html pdf svg wav flac alac aac mp3 opus vorbis mid srt lrc vtt txt")},
         {"ticket",text("Optional source ticket. Use the comparison ticket for aligned audio, or an AI ticket to export that specific result.")},
         {"selection",boolean},{"dsp",boolean},{"rate",numbers({0,32000,44100,48000,88200,96000,176400,192000,352800,384000})}},{"source"});
     return rows;

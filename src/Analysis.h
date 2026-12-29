@@ -34,8 +34,9 @@ struct Analysis {
     Samples exact;
     Samples spectrum,psd,left,right,histogram,cepstrum,autocorr,crosscorr,bands;
     Samples rms,peak,moment,shortTerm,psr,centroid,flux,pitch,chroma,mfcc;
-    List silence,clips,chords,beats,sections,onsets;
-    QImage heat,mel,similarity;
+    Samples stereoCorr,stereoWidth,phaseBins,bass,midrange,treble,flatnessHistory;
+    List silence,clips,chords,beats,sections,onsets,diagnostics;
+    QImage heat,mel,similarity,multi;
     ScalePtr scales;
     void pyramid();
     void selectBand(double low,double high);
@@ -53,6 +54,8 @@ struct MusicFrames {
     Samples novelty;
     double secondsPerFrame=.02;
 };
+void diagnose(Analysis &data);
+Map diagnosticQuery(const Analysis &data,const QString &query,const Map &context={});
 void analyzeMusic(Analysis &data,const MusicFrames &frames);
 Report analyze(const Map &track,const Map &settings,const JobPtr &job);
 QByteArray compressCache(const QByteArray &data);
@@ -76,6 +79,8 @@ struct Difference {
     double begin=0,duration=0;
 };
 using DiffPtr=std::shared_ptr<Difference>;
+Map findRecordings(List items,const Map &opt,const JobPtr &job);
+Map benchmarkVersions(const Map &reference,const List &candidates,const Map &options,const JobPtr &job);
 DiffPtr compareTracks(const Map &a,const Map &b,const Map &options,const JobPtr &job);
 Map abxStatistics(int correct,int total);
 double binomialTail(int correct,int total);

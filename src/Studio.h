@@ -2,10 +2,14 @@
 #include "Catalog.h"
 #include "Engine.h"
 #include "Analysis.h"
+class QQuickWindow;
 
 namespace audio {
 class Studio final:public QObject {
     Q_OBJECT
+#ifdef AURALIS_QA
+    friend void inspectListening(const QString &,Studio &,QQuickWindow *);
+#endif
 #ifndef AURALIS_LITE
     friend class Control;
 #endif
@@ -13,6 +17,8 @@ class Studio final:public QObject {
     Q_PROPERTY(int dsdMode READ dsdMode NOTIFY prefsChanged)
     Q_PROPERTY(QVariantMap prefs READ prefs NOTIFY prefsChanged)
     Q_PROPERTY(QVariantMap dsp READ dsp NOTIFY dspChanged)
+    Q_PROPERTY(QVariantList envelopeParams READ envelopeParams CONSTANT)
+    Q_PROPERTY(QStringList dspSnapshots READ dspSnapshots NOTIFY presetsChanged)
     Q_PROPERTY(bool vstLoading READ vstLoading NOTIFY dspChanged)
     Q_PROPERTY(QVariantList plugins READ plugins NOTIFY dspChanged)
     Q_PROPERTY(bool vstReady READ vstReady NOTIFY dspChanged)
@@ -24,8 +30,11 @@ class Studio final:public QObject {
     Q_PROPERTY(int listIndex READ listIndex NOTIFY queueChanged)
     Q_PROPERTY(int index READ index NOTIFY queueChanged)
     Q_PROPERTY(int queuedNext READ queuedNext NOTIFY queueChanged)
+    Q_PROPERTY(int plannedNext READ plannedNext NOTIFY nextPlanned)
     Q_PROPERTY(QVariantList history READ history NOTIFY historyChanged)
-    Q_PROPERTY(QVariantList lyrics READ lyrics NOTIFY currentChanged)
+    Q_PROPERTY(QVariantList lyrics READ lyrics NOTIFY lyricsChanged)
+    Q_PROPERTY(QString lyricSource READ lyricSource NOTIFY currentChanged)
+    Q_PROPERTY(int sleepSeconds READ sleepSeconds NOTIFY sleepChanged)
     Q_PROPERTY(QVariantList markers READ markers NOTIFY markersChanged)
     Q_PROPERTY(QVariantList outputs READ outputs NOTIFY devicesChanged)
     Q_PROPERTY(QVariantList inputs READ inputs NOTIFY devicesChanged)
@@ -48,9 +57,13 @@ class Studio final:public QObject {
     Q_PROPERTY(double detailStep READ detailStep NOTIFY detailChanged)
     Q_PROPERTY(QVariantMap job READ job NOTIFY jobChanged)
     Q_PROPERTY(QVariantMap filePlan READ filePlan NOTIFY filePlanChanged)
+    Q_PROPERTY(QVariantMap duplicates READ duplicates NOTIFY duplicatesChanged)
+    Q_PROPERTY(QVariantMap benchmark READ benchmark NOTIFY benchmarkChanged)
     Q_PROPERTY(QVariantMap compare READ compare NOTIFY compareChanged)
     Q_PROPERTY(QVariantMap measurement READ measurement NOTIFY measurementChanged)
     Q_PROPERTY(QVariantMap nodes READ nodes NOTIFY nodesChanged)
+    Q_PROPERTY(QVariantMap performance READ performance NOTIFY performanceChanged)
+    Q_PROPERTY(bool profiling READ profiling NOTIFY performanceChanged)
     Q_PROPERTY(QVariantList extensions READ analyzers NOTIFY analyzersChanged)
     Q_PROPERTY(QVariantMap extension READ extension NOTIFY extensionChanged)
     Q_PROPERTY(QStringList nodeKeys READ nodeKeys NOTIFY dspChanged)
@@ -69,6 +82,9 @@ public:
     Q_INVOKABLE void armDsd(int mode,const QString &device);
     Map prefs() const {return m_prefs;}
     Map dsp() const {return m_dsp;}
+    List envelopeParams() const;
+    QStringList dspSnapshots() const {return m_snapshots.keys();}
+    Q_INVOKABLE bool setEnvelope(const QString &key,const QVariantList &points);
     bool vstLoading() const {return m_pluginBusy;}
     bool vstReady() const;
     List plugins() const {return m_plugins;}
@@ -83,9 +99,20 @@ public:
     QStringList playlists() const;
     int listIndex() const {return m_listIndex;}
     int index() const {return m_index;}
+    int plannedNext() const {return nextIndex;}
     int queuedNext() const {return priorityRows.isEmpty()?-1:priorityRows.first();}
     List history() const {return m_history;}
-    List lyrics() const {return m_lyrics;}
+    List lyrics() const {return blind()?List{}:m_lyrics;}
+    QString lyricSource() const {return blind() || !isFile(m_current)?QString{}:m_lyricSource;}
+    Q_INVOKABLE int lyricAt(double seconds,bool nearest=false) const;
+    Q_INVOKABLE QVariantList lyricMatches(const QString &query) const;
+    Q_INVOKABLE QString lyricDraft() const;
+    Q_INVOKABLE bool replaceLyricsText(QObject *document,int from,int to,const QString &text);
+    Q_INVOKABLE QVariantList parseDraft(const QString &body) const;
+    Q_INVOKABLE bool saveDraft(const QString &uid,const QString &body,int revision);
+    Q_INVOKABLE QVariantList queueMatches(const QString &query) const;
+    int sleepSeconds() const;
+    Q_INVOKABLE void sleepAfter(int minutes);
     List markers() const {return annotations.value(id()).toList();}
     List outputs() const {return m_outputs;}
     List inputs() const {return m_inputs;}
@@ -121,12 +148,17 @@ public:
     Q_INVOKABLE QVariantList filePage(int page) const;
     Q_INVOKABLE void dismissPlan();
     Q_INVOKABLE void applyFiles(int revision);
+    Map duplicates() const {return blind()?Map{}:m_duplicates;}
+    Map benchmark() const {return blind()?Map{}:m_benchmark;}
     Map compare() const;
     Map measurement() const {return m_measurement;}
     Q_INVOKABLE QVariantMap sweepInfo(const QVariantMap &options) const;
     Map nodes() const {auto copy=m_nodes;if(!copy.isEmpty())copy["stale"]=nodeSettings!=m_dsp;return copy;}
     QStringList nodeKeys() const {return activeNodes(m_dsp);}
     List analyzers() const {return installed;}
+    Map performance() const {return blind()?Map{}:m_performance;}
+    bool profiling() const {return engine.performance.enabled.load();}
+    Q_INVOKABLE void profile(bool enabled,bool reset=false);
     Map extension() const {return m_extension;}
     Q_INVOKABLE QVariantMap inspectAnalyzer(const QString &manifest) const;
     Q_INVOKABLE void registerAnalyzer(const QVariantMap &manifest);
@@ -183,7 +215,7 @@ public:
     Q_INVOKABLE void setLyricOffset(const QString &uid,double seconds);
     Q_INVOKABLE QVariantMap pictureInfo(const QVariantMap &track) const;
     Q_INVOKABLE void openPath(const QString &file,int action);
-    Q_INVOKABLE void openStream(const QString &url,int rawRate,int channels);
+    Q_INVOKABLE void openStream(const QString &url,int rawRate,int channels,int rawBits=16);
     Q_INVOKABLE void capture(bool loopback,const QString &deviceId);
     Q_INVOKABLE void refreshDevices();
     Q_INVOKABLE void enqueue(const QString &id,int action);
@@ -195,6 +227,9 @@ public:
     Q_INVOKABLE void remove(int row);
     Q_INVOKABLE void clearQueue();
     Q_INVOKABLE void listAction(const QString &verb,int row,const QString &name);
+    Q_INVOKABLE bool saveToList(const QStringList &ids,int row,const QString &name);
+    Q_INVOKABLE QVariantList listContents(const QStringList &ids) const;
+    Q_INVOKABLE bool playAlbum(const QString &id,const QString &start);
     Q_INVOKABLE void toggle();
     Q_INVOKABLE void play();
     Q_INVOKABLE void pause();
@@ -218,6 +253,9 @@ public:
     Q_INVOKABLE QVariantMap inspect(double time,double frequency,bool useDetail=true) const;
     Q_INVOKABLE void slotTrack(int which,int row);
     Q_INVOKABLE void slotCurrent(int which);
+    Q_INVOKABLE QVariantMap diagnoseAudio(const QString &query,const QVariantMap &context) const;
+    Q_INVOKABLE void runDuplicates(QStringList ids,const QVariantMap &options);
+    Q_INVOKABLE void runBenchmark(QStringList ids,const QVariantMap &options);
     Q_INVOKABLE void runCompare(const QVariantMap &options);
     Q_INVOKABLE void listen(const QString &branch);
     Q_INVOKABLE void blindAction(const QString &action);
@@ -244,7 +282,10 @@ signals:
     void dspChanged();
     void generatorChanged();
     void currentChanged();
+    void lyricsChanged();
+    void sleepChanged();
     void queueChanged();
+    void nextPlanned();
     void historyChanged();
     void markersChanged();
     void devicesChanged();
@@ -262,8 +303,11 @@ signals:
     void batchItemReady(QString id,QVariantMap metrics);
     void filePlanChanged();
     void compareChanged();
+    void benchmarkChanged();
+    void duplicatesChanged();
     void measurementChanged();
     void nodesChanged();
+    void performanceChanged();
     void extensionChanged();
     void analyzersChanged();
     void layoutChanged();
@@ -280,11 +324,24 @@ private:
     Catalog m_library;
     Engine engine;
     QList<int> priorityRows;
+    QList<int> shuffleBag,shufflePast,shuffleFuture;
+    void clearShuffle();
+    void remapRows(int row,int dest);
+    bool resumeByRestart=false;
+    QTimer sleepTimer;
+    int reconnectSession=0;
+    void holdForOutput();
+    void recoverOutput();
+    QString reconnectDevice;
+    QDeadlineTimer sleepDeadline;
+    bool sleepAtEnd=false;
     QElapsedTimer lastRecovery;
     int sessionId=0,m_status=0,m_index=-1,m_listIndex=0,nextIndex=-1;
     double m_position=0,m_a=-1,m_b=-1,m_from=0,m_to=0;
     bool m_loop=false,started=false;
     List lists,m_queue,m_history,m_lyrics,m_outputs,m_inputs,m_testSignals;
+    QString m_lyricSource;
+    Map m_snapshots;
     Map m_current,m_prefs,m_dsp,m_generator,m_layouts,dspPresets,annotations,m_device,m_task,m_measurement;
     std::shared_ptr<Samples> measuredImpulse;
     LivePtr live,staged;
@@ -295,8 +352,11 @@ private:
     double zoomBegin=0,heard=0;
     DiffPtr diff;
     Samples response;
-    Map slotA,slotB,lastCompare,savedTransport,m_baseline;
+    Map m_duplicates,m_benchmark,slotA,slotB,lastCompare,savedTransport,m_baseline;
     Map priorEq,m_nodes,nodeSettings,m_extension;
+    Map m_performance;
+    List perfHistory;
+    int meterDropBase=0;
     List installed;
     void readAnalyzers();
     void saveAnalyzers();
@@ -346,7 +406,7 @@ private:
     void setStatus(int s);
     void planNext();
     int successor(int direction,bool automatic);
-    void selectTrack(int row,bool start,bool transition);
+    void selectTrack(int row,bool start,bool transition,double position=0.);
     void finishListening();
     void openPreview();
     void rebuildDsp();

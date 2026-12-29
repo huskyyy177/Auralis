@@ -1,5 +1,6 @@
 #include "Dsp.h"
 #include "Vst.h"
+#include "DspAutomation.h"
 #include <SoundTouch.h>
 #include <deque>
 
@@ -52,7 +53,7 @@ Map defaultDsp() {
         {"expand",false},{"expandDb",-40.},{"expandRatio",1.5},{"stereo",false},{"matrix",0},
         {"balance",0.},{"width",100.},{"cross",false},{"feed",18.},{"feedHz",700.},
         {"delay",false},{"leftMs",0.},{"rightMs",0.},{"polarity",false},{"flipL",false},{"flipR",true},
-        {"vst",false},{"effects",List{}},{"vstParams",Map{}},{"automation",Map{}},
+        {"vst",false},{"effects",List{}},{"vstParams",Map{}},{"automation",Map{}},{"envelopes",Map{}},
         {"limit",true},{"ceiling",-1.},{"limRelease",80.}};
     return config;
 }
@@ -69,6 +70,13 @@ Map normalizeDsp(const Map &input) {
         default:it.value()=x;
         }
     }
+    Map lanes;
+    const auto raw=cfg.value("envelopes").toMap();
+    for(const auto &spec:automation::parameters) {
+        List points;
+        if(automation::canonical(spec.key,raw.value(spec.key),points) && !points.isEmpty())lanes[spec.key]=points;
+    }
+    cfg["envelopes"]=lanes;
     cfg["order"]=orderedModules(input);
     const int n=int(eqFrequencies(integer(cfg,"bands",10)).size());
     cfg["bands"]=n;
@@ -217,7 +225,24 @@ struct Module {
     size_t idxL=0,idxR=0;
     double gain=1,threshold=-20,ratio=3,attack=.9,release=.999,env=0,amount=1;
     double left=1,right=1,width=1,mix=1,feed=0,pole=0,lpL=0,lpR=0;
+    std::vector<automation::Lane> lanes;
     int mode=0;
+    void automate(double t) {
+        using enum automation::Target;
+        for(auto &lane:lanes) {
+            const double v=lane.at(t);
+            switch(lane.target) {
+            case Gain:case Makeup:gain=amp(v);break;
+            case Width:width=v*.01;break;
+            case Balance:left=std::min(1.,1.-v*.01);right=std::min(1.,1.+v*.01);break;
+            case Mix:mix=v*.01;break;
+            case Threshold:threshold=v;break;
+            case Ratio:ratio=v;break;
+            case Feed:feed=v*.01;break;
+            case Ceiling:threshold=amp(v);break;
+            }
+        }
+    }
     Module(const QString &name,const Map &cfg,int hz,int channels,QString &error,bool offline,const Map &slot={}):key(name) {
         if(key=="vst") {
             vst=std::make_unique<Vst>(slot,hz,channels,offline);
@@ -225,6 +250,11 @@ struct Module {
             vst->configure(cfg.value("vstParams").toMap().value(id).toMap(),cfg.value("automation").toMap().value(id).toMap());
             if(!vst->error().isEmpty() && error.isEmpty())error=vst->error();
             return;
+        }
+        const auto curves=cfg.value("envelopes").toMap();
+        if(!curves.isEmpty())for(const auto &spec:automation::parameters)if(key==spec.module) {
+            List points;
+            if(automation::canonical(spec.key,curves.value(spec.key),points) && !points.isEmpty())lanes.emplace_back(spec.target,points);
         }
         auto val=[&](const char *k,double v,double lo,double hi) {return bounded(cfg,k,v,lo,hi);};
         auto tc=[&](double ms){return std::exp(-1000./(ms*hz));};
@@ -286,19 +316,30 @@ struct Module {
         if(key=="expand") { threshold=val("expandDb",-40,-90,-1); ratio=val("expandRatio",1.5,1,8); }
         if(key=="limit") { threshold=amp(val("ceiling",-1,-30,0)); release=tc(val("limRelease",80,2,2000)); }
     }
-    void apply(float *buf,int frames,int ch) {
+    void apply(float *buf,int frames,int ch,double time,double step) {
+        const bool moving=!lanes.empty();
         for(auto &s:filters) for(int i=0;i<frames;++i) for(int c=0;c<ch;++c) {
             auto &v=buf[i*ch+c]; v=s.tick(v,c);
         }
         if(!conv.empty()) {
-            for(int i=0;i<frames;++i) for(int c=0;c<std::min(ch,int(conv.size()));++c) {
-                auto &v=buf[i*ch+c]; v=float(v*(1.-mix)+mix*conv[c]->tick(v));
+            for(int i=0;i<frames;++i) {
+                if(moving)automate(time+i*step);
+                for(int c=0;c<std::min(ch,int(conv.size()));++c) {
+                    auto &v=buf[i*ch+c]; v=float(v*(1.-mix)+mix*conv[c]->tick(v));
+                }
             }
         }
-        if(key=="gain") for(int i=0;i<frames*ch;++i) buf[i]*=float(gain);
+        if(key=="gain") {
+            if(!moving)for(int i=0;i<frames*ch;++i)buf[i]*=float(gain);
+            else for(int i=0;i<frames;++i) {
+                automate(time+i*step);
+                for(int c=0;c<ch;++c)buf[i*ch+c]*=float(gain);
+            }
+        }
         else if(key=="compress" || key=="limit" || key=="gate" || key=="expand") {
             bool limiter=key=="limit",compress=key=="compress",gate=key=="gate";
             for(int i=0;i<frames;++i) {
+                if(moving)automate(time+i*step);
                 auto p=buf+i*ch;
                 double peak=0;
                 for(int c=0;c<ch;++c) peak=std::max(peak,std::abs(double(p[c])));
@@ -315,6 +356,7 @@ struct Module {
             }
         } else if(key=="stereo" || key=="polarity") {
             for(int i=0;i<frames;++i) {
+                if(moving)automate(time+i*step);
                 float *p=buf+i*ch;
                 double l=p[0],r=p[1],m=.5*(l+r),s=.5*(l-r)*width;
                 switch(mode) {
@@ -332,6 +374,7 @@ struct Module {
             }
         } else if(key=="cross") {
             for(int i=0;i<frames;++i) {
+                if(moving)automate(time+i*step);
                 auto p=buf+i*ch;
                 lpL=lpL*pole+p[0]*(1-pole); lpR=lpR*pole+p[1]*(1-pole);
                 p[0]=float((p[0]+feed*lpR)/(1+feed)); p[1]=float((p[1]+feed*lpL)/(1+feed));
@@ -374,11 +417,12 @@ void Dsp::process(float *buf,int frames,double seconds,double speed,DspTap *tap)
     const double step=speed/d->hz;
     int prior=0;
     for(auto &module:d->chain) {
+        if(tap)tap->before(module.code);
         if(module.vst) {
             module.vst->process(buf,frames,d->ch,d->time-prior*step,step);
             prior+=module.vst->latency();
             if(d->problem.isEmpty())d->problem=module.vst->error();
-        } else module.apply(buf,frames,d->ch);
+        } else module.apply(buf,frames,d->ch,d->time-prior*step,step);
         if(tap)tap->observe(module.code,buf,frames,d->ch,prior);
     }
     d->time+=frames*step;

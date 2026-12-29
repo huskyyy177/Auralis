@@ -338,6 +338,7 @@ Line fitLine(std::vector<Point> &points,double fallback,int hz,bool nonlinear) {
 
 Map estimateAlignment(const Map &a,const Map &b,const Map &opt,int hz,const JobPtr &job) {
     const bool automatic=flag(opt,"auto",true);
+    Line trend;
     const double duration=std::min(number(a,"duration"),number(b,"duration"));
     const double anchor=bounded(opt,"anchor",0.,0.,std::max(0.,duration));
     const auto mode=str(opt,"drift","linear");
@@ -419,6 +420,7 @@ Map estimateAlignment(const Map &a,const Map &b,const Map &opt,int hz,const JobP
             job->percent=3+int(13*(i+1)/count);
         }
         auto estimated=fitLine(pts,fit.origin,hz,flexible);
+        trend=estimated;
         for(auto &p:pts)if(p.accepted) {
             ++accepted;sign+=p.score;confidence+=std::abs(p.score);
             scatter+=std::pow((p.lag-estimated.at(p.time))*hz,2);
@@ -474,20 +476,55 @@ Map estimateAlignment(const Map &a,const Map &b,const Map &opt,int hz,const JobP
         {"polarity",polarity},{"polarityKnown",known},{"inverted",inverted},
         {"flipB",polarity=="invert" || (inverted && polarity=="correct")}};
     if(rateSeeded)result["pilotPpm"]=seedRate*1.e6;
+    result["clockEvidence"]=automatic?"insufficient":"manual";
     if(accepted>=3 && trackDrift) {
-        double mean=0,stt=0,span=0,initial=0,energy=0;int n=0;
+        std::vector<Point> used;
+        double mean=0.,total=0.,stt=0.;
         for(const auto &p:pts)if(p.accepted) {
-            if(!n)initial=p.time;
-            const double dx=p.time-mean;
-            mean+=dx/++n;
-            stt+=dx*(p.time-mean);
-            energy+=std::pow(p.lag-fit.at(p.time),2);
-            span=p.time-initial;
+            used.push_back(p);
+            const auto w=p.score*p.score;
+            total+=w;mean+=w*(p.time-mean)/total;
         }
+        for(const auto &p:used)stt+=std::pow(p.score*(p.time-mean),2);
+        const auto span=used.back().time-used.front().time;
         result["anchorSpanSeconds"]=span;
-        result["coverage"]=std::clamp(span/std::max(duration,1.e-9),0.,1.);
-        if(applied=="linear" && stt>0.)
-            result["driftStdErrorPpm"]=1.e6*std::sqrt(energy/((n-2.)*stt));
+        const double coverage=std::clamp(span/std::max(duration,1.e-9),0.,1.);
+        result["coverage"]=coverage;
+        result["trendPpm"]=trend.slope*1.e6;
+        List local;
+        for(int i=1;i<accepted;++i) {
+            const auto &left=used[i-1],&right=used[i];
+            const auto distance=right.time-left.time;
+            if(distance<.025)continue;
+            local.append(Map{{"time",.5*(left.time+right.time)},{"from",left.time},{"to",right.time},
+                {"ppm",1.e6*(right.lag-left.lag)/distance},{"trendPpm",trend.slope*1.e6},
+                {"minCorrelation",std::min(std::abs(left.score),std::abs(right.score))}});
+        }
+        result["clockIntervals"]=local;
+        if(stt>1.e-12 && accepted*3>=attempted && span>.1) {
+            // Leverage-adjusted sandwich covariance (HC3) of the weighted
+            // slope, conditional on the retained anchors. It does not account
+            // for systematic recorder error or correlated acoustic reflections.
+            double variance=0.;
+            for(const auto &p:used) {
+                const double w=p.score*p.score,x=p.time-mean;
+                const double leverage=w*(1./total+x*x/stt);
+                const double e=p.lag-trend.at(p.time);
+                variance+=std::pow(w*x*e/(stt*std::max(.000001,1.-leverage)),2);
+            }
+            static constexpr double critical[]={0,12.7062,4.3027,3.1824,2.7764,2.5706,2.4469,2.3646,2.306,2.2622,2.2281};
+            const double df=accepted-2;
+            const double t=df<=10?critical[int(df)]:1.959964+2.37227/df+2.8225/(df*df)+2.555/(df*df*df);
+            const double se=1.e6*std::sqrt(variance),half=t*se;
+            result["driftStdErrorPpm"]=se;
+            result["driftLowPpm"]=trend.slope*1.e6-half;
+            result["driftHighPpm"]=trend.slope*1.e6+half;
+            result["intervalMethod"]="Approximate 95% t interval for the linear trend, WLS HC3 given accepted anchors. Independent errors assumed.";
+            const bool reliable=flag(result,"alignmentReliable") && accepted>=5 && accepted*2>=attempted &&
+                span>=1. && coverage>=.5 && confidence>=.4;
+            if(reliable)result["clockEvidence"]=applied=="nonlinear"?"varying":"supported";
+            else result["clockEvidence"]="limited";
+        }
     }
     if(applied=="nonlinear") {
         result["trendOffsetSamples"]=fit.origin*hz;

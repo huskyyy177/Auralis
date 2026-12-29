@@ -8,15 +8,7 @@ Item {
     property int tab:App.lyrics.length?0:1
     readonly property real offset:App.current.lyricOffset||0
     readonly property var track:App.current
-    readonly property int line:{
-        let l=App.lyrics
-        if(!l.length || l[l.length-1].time<0)return -1
-        let at=App.position+offset,lo=0,hi=l.length
-        while(lo<hi){let k=(lo+hi)>>1;if(l[k].time<=at)lo=k+1;else hi=k}
-        return lo>0 && l[lo-1].end!==undefined && at>=l[lo-1].end?-1:lo-1
-    }
-    function follow() {if(line>=0 && tab===0 && !lines.moving)lines.positionViewAtIndex(line,ListView.Center)}
-    onLineChanged:follow()
+    function follow(){if(tab===0)lines.bringBack()}
     onTabChanged:Qt.callLater(follow)
     readonly property string trackId:track.id||""
     readonly property int lyricRevision:track.lyricRev||0
@@ -36,7 +28,7 @@ Item {
             RowLayout {
                 anchors.fill:parent;anchors.margins:16;spacing:18
                 Artwork {Layout.preferredWidth:Ui.clamp(player.height*.31,138,240)-32;Layout.fillHeight:true;entry:player.track;glyphSize:Math.min(66,width*.4);showLabel:true
-                    MouseArea {anchors.fill:parent;enabled:player.track.type==="file";cursorShape:Qt.PointingHandCursor;onClicked:Ui.shell.openDialog("artwork",{entry:player.track,ids:[player.track.id]})}
+                    MouseArea {anchors.fill:parent;hoverEnabled:true;cursorShape:Qt.PointingHandCursor;onClicked:Ui.shell.openListening();Tip{visible:parent.containsMouse;text:Ui.t("沉浸播放","Immersive player")+"  Alt+2"}}
                 }
                 ColumnLayout {
                     Layout.fillWidth:true;spacing:6
@@ -44,6 +36,8 @@ Item {
                         spacing:7
                         Rectangle {width:6;height:6;radius:4;color:App.status===1?Ui.green:Ui.dim}
                         Txt {text:App.status===1 && App.device.waiting?Ui.t("缓冲中","Buffering"):App.status===1?Ui.t("正在播放","Playing"):App.status===2?Ui.t("暂停","Paused"):Ui.t("已载入","Loaded");color:Ui.muted;size:11}
+                        Item {Layout.fillWidth:true}
+                        Btn {flat:true;glyph:"expand";active:true;implicitHeight:26;text:Ui.t("沉浸播放","Immersive");onClicked:Ui.shell.openListening()}
                         Txt {text:App.current.cue?"CUE  ·  "+(App.current.track||""):"";numeric:true;size:11;color:Ui.amber}
                     }
                     Txt {text:Ui.title(player.track);size:player.width>770?24:19;strong:true;color:Ui.ink;Layout.fillWidth:true}
@@ -79,45 +73,18 @@ Item {
                 RowLayout {
                     visible:player.tab===0 && player.track.type==="file" && !!App.lyrics.length
                     Layout.fillWidth:true;Layout.leftMargin:14;Layout.rightMargin:12;Layout.topMargin:5;spacing:7
-                    Txt {Layout.fillWidth:true;text:player.track.lyricName||player.track.sidecar||Ui.t("内嵌歌词","Embedded lyrics");color:Ui.muted;size:11}
+                    Txt {Layout.fillWidth:true;text:App.lyricSource||Ui.t("内嵌歌词","Embedded lyrics");color:Ui.muted;size:11}
                     Btn {flat:true;visible:!!player.track.lyricName;glyph:"rotate-ccw";text:Ui.t("恢复自动","Use automatic");onClicked:App.clearLyrics(player.track.id)}
                     Txt {text:Ui.t("时间偏移","Offset")}
                     Num {value:player.offset;minimum:-30;maximum:30;decimals:2;step:.1;suffix:"s";onEdited:n=>App.setLyricOffset(player.track.id,n)}
                 }
                 Item {
                     Layout.fillWidth:true;Layout.fillHeight:true
-                    ListView {
+                    LyricRoll {
                         id:lines
-                        anchors.fill:parent;clip:true;spacing:6
-                        visible:player.tab===0;model:App.lyrics
-                        header:Item {height:24}
-                        footer:Item {height:24}
-                        ScrollBar.vertical:ScrollBar{width:7}
-                        delegate:Item {
-                            id:lyric
-                            required property int index;required property var modelData
-                            readonly property bool current:index===player.line
-                            width:lines.width;height:lineText.implicitHeight+12
-                            Txt {
-                                id:lineText
-                                width:parent.width-54;anchors.centerIn:parent
-                                text:lyric.modelData.text||""
-                                color:lyric.current?Ui.accent:Ui.muted
-                                size:lyric.current?19:16
-                                strong:lyric.current
-                                wrapMode:Text.Wrap;elide:Text.ElideNone
-                                horizontalAlignment:Text.AlignHCenter
-                                visible:!lyric.current || !lyric.modelData.words?.length
-                            }
-                            Flow {
-                                visible:!lineText.visible
-                                width:Math.min(parent.width-50,Math.max(lineText.contentWidth+10,0))
-                                anchors.centerIn:parent
-                                Repeater {model:lyric.current?lyric.modelData.words||[]:[];Txt {required property var modelData;text:modelData.text||"";strong:true;size:19;color:App.position+player.offset>=modelData.time?Ui.accent:Ui.muted}}
-                            }
-                            MouseArea {anchors.fill:parent;enabled:lyric.modelData.time>=0;cursorShape:Qt.PointingHandCursor;onClicked:App.seek(lyric.modelData.time-player.offset)}
-                        }
-                        Btn {anchors.centerIn:parent;visible:!lines.count && player.track.type==="file";primary:true;glyph:"file-plus";text:Ui.t("选择歌词文件","Choose a lyrics file");onClicked:Ui.shell.openLyrics(player.track)}
+                        anchors.fill:parent
+                        visible:player.tab===0;centered:true;compact:true;typeSize:19
+                        Btn {anchors.centerIn:parent;visible:!App.lyrics.length && player.track.type==="file";primary:true;glyph:"file-plus";text:Ui.t("选择歌词文件","Choose a lyrics file");onClicked:Ui.shell.openLyrics(player.track)}
                     }
                     RowLayout {
                         visible:player.tab===1;anchors.fill:parent;spacing:1

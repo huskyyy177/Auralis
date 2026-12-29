@@ -1,5 +1,9 @@
 #include "Inspection.h"
 #include <numeric>
+#ifdef AURALIS_FFTW
+// Independent reference for the historical resampler tests.
+#include <fftw3.h>
+#endif
 
 using namespace audio;
 namespace {

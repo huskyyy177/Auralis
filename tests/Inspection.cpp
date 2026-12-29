@@ -16,6 +16,7 @@
 #include <QQuickItemGrabResult>
 
 using namespace audio;
+namespace audio { void inspectListening(const QString &key,Studio &desk,QQuickWindow *window); }
 void inspectDsd(const QString &dir,const QString &only);
 int verifyCore(const QString &dir) {
     QFile log(dir+"/checks.txt");
@@ -113,9 +114,20 @@ void inspectUi(QGuiApplication &app,Studio &studio,QQuickWindow *window,const QS
         auto *ai=studio.findChild<LocalAI*>();
         if(!last->isEmpty()) {
             if(ai && flag(ai->state(),"busy"))return;
+            if(*last=="recordShowcase" && window->property("recordingShowcase").toBool())return;
+            if((*last=="recordVisuals" || *last=="recordShort") && studio.status()==1 && ++*attempts<9 &&
+               (flag(studio.device(),"waiting") || !studio.liveData() || !studio.liveData()->valid()))return;
+            if((*last=="recordMotion" || *last=="recordSpin" || *last=="recordStart") && studio.status()==1 &&
+               ++*attempts<13 && (flag(studio.device(),"waiting") || *attempts<4))return;
+            if((*last=="recordBlend" || *last=="recordPauseOptions") && studio.status()==1 && number(studio.device(),"blendProgress")<=0. && ++*attempts<6)return;
+            if((*last=="recordMix" || *last=="recordChangePlan") && studio.status()==1 && studio.index()==0 && ++*attempts<9)return;
+            if(*last=="recordProfile" && studio.status()==1 && studio.position()<16.65 && ++*attempts<15)return;
+            if(*last=="tool6-profile" && studio.status()==1 && !studio.performance().contains("clockPpm") && ++*attempts<8)return;
             if((flag(studio.job(),"active") || studio.library()->importing() || studio.vstLoading()) && ++*attempts<16) return;
             *attempts=0;
             auto *capture=window;
+            if(last->startsWith("recordMini") || last->startsWith("recordDesktop"))
+                if(auto *mini=window->findChild<QQuickWindow*>("miniPlayer"))capture=mini;
             if(last->size()>4 && last->startsWith("tool") && last->at(4).isDigit()) {
                 const QString n=last->section('-',0,0);
                 if(auto *w=window->findChild<QQuickWindow*>(n))capture=w;
@@ -128,6 +140,7 @@ void inspectUi(QGuiApplication &app,Studio &studio,QQuickWindow *window,const QS
         *last=todo->takeFirst();
         auto key=last->section('-',0,0);
         qInfo()<<"Inspect"<<*last;
+        if(key.startsWith("record"))inspectListening(key,studio,window);
         if(key=="dsd")inspectDsd(studio.dataDir(),last->section('-',1,1));
         if(key=="armPreview") {
             studio.setting("language","zh");studio.setting("theme",0);studio.setting("highContrast",true);
@@ -1127,6 +1140,35 @@ void inspectUi(QGuiApplication &app,Studio &studio,QQuickWindow *window,const QS
             } else if(action=="zoom"){
                 property("kindIndex",0);property("startPos",.21);property("endPos",.67);
             } else if(action=="tidy")studio.setting("palette",0);
+        }
+        if(key=="rtp24") {
+            QUdpSocket sender,reservation;
+            const QHostAddress local(QHostAddress::LocalHost);
+            reservation.bind(local,0);const auto port=reservation.localPort();reservation.close();
+            QElapsedTimer clock;clock.start();
+            Reader decoder;
+            const auto track=streamTrack(QString("rtp://127.0.0.1:%1").arg(port),96000,2,24);
+            bool ok=decoder.open(track,96000,0,[&]{return clock.elapsed()>1200;});
+            const int levels[]{-8388608,-8388607,-65537,-1,0,1,65537,8388607};
+            for(int i:{-1,0,2,1}) {
+                QByteArray packet(12+72*6,0);
+                packet[0]=char(0x80);packet[1]=i<0?10:98;
+                qToBigEndian<quint16>(quint16(65535+i),packet.data()+2);
+                qToBigEndian<quint32>(quint32(i*72),packet.data()+4);
+                qToBigEndian<quint32>(77,packet.data()+8);
+                for(int j=0;j<144;++j) {
+                    const auto value=quint32(levels[(j+std::max(i,0))%8]);
+                    for(int k=0;k<3;++k)packet[12+3*j+k]=char(value>>(16-8*k));
+                }
+                sender.writeDatagram(packet,local,port);
+            }
+            Samples pcm(3*144);
+            const auto got=ok?decoder.read(pcm.data(),216):0;
+            for(int i=0;i<3;++i)for(int j=0;j<144;++j)if(pcm[i*144+j]!=float(levels[(j+i)%8])/8388608.f)ok=false;
+            const auto stats=decoder.streamStats();
+            qInfo()<<(ok && got==216 && stats.malformed==1 && stats.packets==3 && !stats.lost?"PASS 96 kHz RTP L24 wrap, reorder, PT and signed word boundaries":"FAIL RTP L24")
+                <<got<<stats.packets<<stats.malformed<<decoder.error();
+            QMetaObject::invokeMethod(window,"openDialog",Q_ARG(QVariant,"stream"),Q_ARG(QVariant,Map{}));
         }
         if(key=="rtp") {
             QUdpSocket socket,binding;

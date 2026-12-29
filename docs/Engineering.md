@@ -1,6 +1,6 @@
-# Auralis 1.2.0 工程与验证记录
+# Auralis 1.3.0 工程与验证记录
 
-[1.2.0 定向验证](Validation-1.2.md) · [MCP 客户端与协议](MCP.md) · [分析 SDK](../sdk/README.md) · [历史交互式报告](Accuracy.html) · [测量精度与原始记录](Accuracy.md) · [中文使用手册](Guide.zh.md) · [English guide](Guide.en.md)
+[1.3.0 定向验证](Validation-1.3.md) · [1.2.0 定向验证](Validation-1.2.md) · [MCP 客户端与协议](MCP.md) · [分析 SDK](../sdk/README.md) · [历史交互式报告](Accuracy.html) · [测量精度与原始记录](Accuracy.md) · [中文使用手册](Guide.zh.md) · [English guide](Guide.en.md)
 
 ## 架构
 
@@ -11,7 +11,7 @@
 | 主窗口与工作区 | qml/Main.qml、ToolWindow.qml、Design.qml、LivePane.qml、Dock.js | Qt Quick Controls 负责主题、语言和交互。主窗口五页，另有三个可同时工作的独立工具窗口。仪表布局支持拆分、标签和浮动窗。 |
 | 绘制 | src/Plot.cpp、HeatLayer.cpp、shaders/ | 自定义 QQuickItem 和 Scene Graph 几何。QRhi 动态纹理按时间行增量更新，QSB 着色器映射颜色，默认使用 Direct3D 11。 |
 | 播放与采集 | Engine.cpp、Wasapi.cpp、AsioPort.cpp、SystemControls.cpp | WASAPI 事件输出与 ASIO 驱动回调。解码和设备线程通过 SPSC 环形缓冲连接。下一首预解码有独立缓冲。声卡输出与分析掉块分别计数。 |
-| 读写与时间轴 | Reader.cpp、Media.cpp、Metadata.cpp、Render.cpp、Encoder.cpp、RtpInput.cpp | 使用 FFmpeg 原生库，SoXR 通过 libswresample 选择。TagLib 处理标签，SoundTouch 负责速度与音高。RTP L16 解析与乱序缓冲独立实现。 |
+| 读写与时间轴 | Reader.cpp、Media.cpp、Metadata.cpp、Render.cpp、Encoder.cpp、RtpInput.cpp | 使用 FFmpeg 原生库，SoXR 通过 libswresample 选择。TagLib 处理标签，SoundTouch 负责速度与音高。RTP L16 / L24 解析与乱序缓冲独立实现。 |
 | 实时与离线分析 | Monitor.cpp、Spectral.cpp、Vector.cpp、Analysis.cpp、Detail.cpp、Scales.cpp、Music.cpp | 实时测量由独立工作线程接收快照。FFTW3f 用于 FFT 和逆变换，双精度 FFTW 用于传输测量。Highway 动态选择 SIMD，libebur128 计算响度，Eigen 用于音乐特征运算。 |
 | DSP 与插件 | Dsp.cpp、Plugins.cpp、Vst.cpp、host/ | 独立线程构建 DSP，切换处理链时交叉淡化。直接 FIR 与分区卷积复用 SIMD 内核。最多 8 个 VST3 / CLAP 插槽各自使用独立 x64 宿主进程。进程隔离有助于崩溃恢复，插件仍以当前用户权限执行。 |
 | DSD 与 SACD | Dsd.cpp、Dst.cpp、DsdPcm.cpp、DsdOutput.cpp、AsioPort.cpp | DSF、DSDIFF、部分 DST 和未加密 SACD 镜像。独立 DSD 数据源可走 PCM 转换、DoP 或原生 ASIO DSD。 |
@@ -23,19 +23,29 @@
 | 维护 | Maintenance.cpp | Qt Network 查询固定 GitHub 项目，选用 HEAD 重定向和发布 API。异常信息仅写本机。 |
 | 库、任务及会话 | Catalog.cpp、Cache.cpp、Organize.cpp、Studio.cpp、Transport.cpp、Jobs.cpp、Reports.cpp | SQLite WAL 与 FTS5 trigram。媒体探测在后台，落库复用语句，每批 256 行或约 5 ms 后交还事件循环。Zstandard 压缩分析结果。播放队列按可见行读取。 |
 
+### 1.3 计算路径
+
+- 播放层使用 ListeningPage、Turntable、LyricRoll 和 MiniPlayer，共用 Studio 的播放位置。RecordArt 由异步图片提供器生成封面及背景。Media 与 TimedLyrics 解析时间标签。草稿与源歌词分开存储。歌曲交接由 Engine 按实际消耗帧回报。频谱柱从 Monitor 的当前 FFT 生成，渲染层不读音频设备。
+- Transform.h 的 RealTransform 提供单精度 Fourier 和双精度 PrecisionFourier。Transform.cpp 集中管理 FFTW 与 FFmpeg RDFT 两套实现。调用者提供 N 个实数，正变换输出 N/2+1 个复数。逆变换保留外部输入并归一化 1/N。用 `-UseAvFft` 构建时使用 FFmpeg。默认构建以 FFTW 为首选，FFTW 计划创建和释放串行，执行使用各工作实例自己的对齐缓冲。Spectrum 直接向计划的输入写加窗数据，传递函数走双精度接口，倒谱继续使用单精度。
+- PerfStream 只传递定长数据，音频线程累积直方图与电平，界面端汇总为节点表。线程 CPU、处理墙钟时间占音频周期比例、插件报告延迟、队列水位、仪表丢块和输出欠载是不同量。独立插件进程开销不计入本线程 CPU。设备时钟相对 Windows 高精度计时器拟合，ASIO 以回调帧计数为代理。
+- DspAutomation 的 12 条内置参数曲线以源时间定位，按已报告的插件延迟修正，逐样本线性插值。节拍和速度变化不会把时间坐标改成输出帧。NodePair 在固定容量缓冲中补偿两个节点间的已报告延迟，保留主动延迟与滤波相位。参数快照保存在本次会话，预设可持久化。
+- Resolution 在同一次解码中形成三种居中 Hann 谱和左右声道历史，最多 3072 个显示列、24576 个活动点。三段活动能量按 20–150、150–4000、4000–20000 Hz 划分并受奈奎斯特频率限制。它们和多分辨率的 250 / 2500 Hz 换窗点用途不同。分析缓存格式为 10。Diagnostics 和 DiagnosticFilter 在读数上解析条件，频带筛选是显示格点峰值估计。完整版 LocalAI 仅拼接已有的同曲推理证据。
+- ToneMetrics 以最小二乘联合拟合直流、基波、谐波和双音互调分量。去掉拟合音调后对残余噪声作 50% 重叠 Hann 频带积分，区分带内和全带 SINAD。Correction 可按各自的有效频段叠加回环与麦克风校准，原始测量保持可查。
+- Benchmark 按统一参考逐个分析版本，线性时钟趋势区间采用 HC3 稳健标准误近似。入榜须有有效指标，至少 3 个内点，覆盖率和内点比例均不低于 50%，对齐相关度绝对值至少 0.4，重叠达到较长录音的 95%。相对时钟仅使用有足够证据的线性趋势。多设备实时锁相和硬件精度溯源不在这条分析路径内。
+
 ### 计算与缓存约定
 
 - FFT 实时窗与离线窗可独立配置。谱幅按窗系数和校正，直流与奈奎斯特分量单独处理。功率谱按等效噪声带宽归一化。局部框选通过累计功率加边缘频点比例计算能量。
 - 全曲概览保留多级峰值包络及压缩时频图。STFT 局部细化按视口重新读取样本，在约 314 万帧的预算内计算高重叠的 16 位显示纹理。显示精度与源 PCM 位深相互独立。
 - 缓存匹配文件路径、大小、修改时间、分轨偏移与时长、生成器参数和计算参数。仅调整频率上下限时复用积分结果。CQT 与 Morlet 使用独立缓存。每次保存通过临时文件提交。
-- 重复候选使用归一化曲名和取整时长。普通音色相似度使用 MFCC、速度与峰均比。AI 相似检索另用 CLAP 或 MERT 特征。
+- 媒体库的快速重复筛选使用归一化曲名和取整时长。按声音查重另用三个位置的声学特征、波形相关、延迟和极性。普通音色相似度使用 MFCC、速度与峰均比。AI 相似检索另用 CLAP 或 MERT 特征。
 - 文件与播放列表的原始采样率、声卡混音率、处理链工作采样率和导出采样率各有用途。请在播放时查看「信号路径」。共享输出遵循 Windows 混音器，软件直通标志不代表外部设备已经过回读验证。
 
 ## 编译
 
 面向 Windows 10/11 x64，实际开发机使用 Windows 11、MSVC 14.44、Windows SDK 26100、Qt 6.8.3 MSVC 2022 x64、CMake 4.4.4 和 Ninja。建议使用同版 Qt，QRhi 使用私有 GUI 头文件。安装 Qt Quick、Qt Quick Controls、Dialogs、Qt SVG、Qt SQL 的 SQLite 驱动、Qt Concurrent、Network 与 Shader Tools。
 
-third_party/native 包含头文件、导入库及 x64 DLL，third_party/ffmpeg 包含 FFmpeg 开发头文件、导入库和完整版运行 DLL。third_party/onnx 提供完整版原生推理依赖。TagLib、SoundTouch 和 libebur128 从源码编译。完整版部署需要先从[同版主包](https://github.com/huskyyy177/Auralis/releases/download/v1.2.0/Auralis-1.2.0-win-x64.zip)将 `Auralis/models` 放到仓库根目录下相同路径。模型独立于 Git 源码，构建过程不会下载或重新转换模型。发布时 Qt 和 MSVC 运行文件必须与应用放在同一运行目录结构中。
+third_party/native 包含头文件、导入库及 x64 DLL，third_party/ffmpeg 包含 FFmpeg 开发头文件、导入库和完整版运行 DLL。third_party/onnx 提供完整版原生推理依赖。TagLib、SoundTouch 和 libebur128 从源码编译。完整版部署需要先从[完整版便携包](https://github.com/huskyyy177/Auralis/releases)将 `Auralis/models` 放到仓库根目录下相同路径。模型独立于 Git 源码，构建过程不会下载或重新转换模型。发布时 Qt 和 MSVC 运行文件必须与应用放在同一运行目录结构中。
 
 ```powershell
 .\tools\build.ps1 -Deploy
@@ -45,7 +55,7 @@ third_party/native 包含头文件、导入库及 x64 DLL，third_party/ffmpeg �
 
 -Inspect 对应 AURALIS_QA=ON，可编译开发检查入口、测量程序、DSD 夹具和自制 VST3 / CLAP 测试组件。检查模式使用单独的数据目录，也接受 AURALIS_DATA_DIR 指定的绝对路径。默认 Release 排除这些入口和测试组件，嵌入 QML、SVG 图标、着色器、双语用户手册和三份精度记录。运行目录附带[精度测量源码](../tests/Accuracy.cpp)、[DSD 检查源码](../tests/DsdChecks.cpp)与三份 ONNX 图适配脚本。
 
-## 1.2.0 计算方法与运行约束
+## 计算方法与运行约束
 
 ### 时间轴与功率口径
 
@@ -83,7 +93,7 @@ BS-RoFormer 的 ep317 量化图按 16 组处理时间注意力，动态时间维
 
 Lite 先按 [Lite 构建指南](Lite.md) 准备独立的音频 DLL，用 `tools/build.ps1 -Lite -Deploy` 部署到 `AuralisLite`，再用 `python tools/package.py --lite` 生成一个以 `AuralisLite/` 为根目录的 ZIP。两版各自独立的构建目录避免复用错误的 QML 资源和运行库。Lite 在 Windows 下使用独立的应用名和默认数据目录。
 
-在源码根目录执行 `python tools/package.py`，脚本用 Python 3.10 或更新版本将主目录和可选的 cuda 子目录分别打成同版 ZIP。两个包都以 Auralis/ 为根目录，文件不重叠。扩展目录需要微软的 ONNX Runtime GPU Windows x64 CUDA 13 发行文件、cuDNN 9 Windows x64 组件及各自许可，再由 tools/deploy-cuda.ps1 从 CUDA Toolkit 13.4 复制指定运行时组件。cuda 目录的库不能放到主程序旁边。NVIDIA 驱动需安装在操作系统中。详情见 [1.2.0 测量记录](Validation-1.2.md)。
+在源码根目录执行 `python tools/package.py`，脚本用 Python 3.10 或更新版本将主目录和可选的 cuda 子目录分别打成同版 ZIP。两个包都以 Auralis/ 为根目录，文件不重叠。扩展目录需要微软的 ONNX Runtime GPU Windows x64 CUDA 13 发行文件、cuDNN 9 Windows x64 组件及各自许可，再由 tools/deploy-cuda.ps1 从 CUDA Toolkit 13.4 复制指定运行时组件。cuda 目录的库不能放到主程序旁边。NVIDIA 驱动需安装在操作系统中。本版的实测条件见 [1.3.0 验证记录](Validation-1.3.md)。
 
 ## 既有版本的短样本记录
 

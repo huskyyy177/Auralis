@@ -1,4 +1,6 @@
 #include "Studio.h"
+#include "NodePair.h"
+#include "ToneMetrics.h"
 #include <QtConcurrent>
 
 namespace audio {
@@ -13,6 +15,9 @@ struct Stage {
     qint64 count=0,slice=0,interval=0,clipped=0;
     double peak=0,energy=0,partial=0,delta=0,cross=0,ref=0;
     Samples pcm,window;
+    const float *current=nullptr;
+    std::vector<double> tone;
+    int channel=0,maxSamples=0;
     std::vector<double> power,levels;
     Loudness loud;
     Stage(QString name,int hz,int ch,int n,qint64 step,const QString &layout):
@@ -51,6 +56,7 @@ struct Stage {
     }
     bool process(const float *p,const float *original,int length,Spectrum &f) {
         for(int i=0;i<length;++i) {
+            if(int(tone.size())<maxSamples)tone.push_back(p[i*channels+channel]);
             double frame=0.;
             for(int c=0;c<channels;++c) {
                 double x=p[i*channels+c],r=original[i*channels+c];
@@ -127,6 +133,22 @@ Map analyzeNodes(const Map &track,const Map &config,const Map &options,const Job
         if(code>=0)capture.stages[code]=slot.get();
         stages.emplace_back(std::move(slot));
     }
+    if(stages.empty())return error("No active node");
+    auto find=[&](const QString &key)->Stage*{
+        for(auto &s:stages)if(s->key==key)return s.get();
+        return nullptr;
+    };
+    auto a=find(str(options,"pairA",stages.front()->key)),b=find(str(options,"pairB",stages.back()->key));
+    if(!a || !b)return error("Both comparison nodes must be in the requested chain");
+    const int channel=integer(options,"pairChannel",1)-1;
+    if(channel<0 || channel>=channels)return error("Channel not available");
+    NodePair pair(hz,channels,channel,fft);
+    const auto toneHz=number(options,"toneHz");
+    if(toneHz>0)for(auto &s:stages) {
+        s->channel=channel;
+        s->maxSamples=std::min({hz*3,384000,int(frames)});
+        s->tone.reserve(s->maxSamples);
+    }
     Samples input(channels*block),output(channels*block),history;
     qint64 position=0,end=frames;
     int latency=-1,capacity=0;
@@ -162,6 +184,7 @@ Map analyzeNodes(const Map &track,const Map &config,const Map &options,const Job
             if(node->key=="source"){node->delay=0;pcm=input.data();}
             else if(node->key=="output"){node->delay=latency;pcm=output.data();}
             if(node->delay<0)return error("Missing node: "+node->key);
+            node->current=pcm;
             const qint64 zero=position-node->delay;
             for(int skip=int(std::max<qint64>(0,-zero));skip<count && zero+skip<end;) {
                 const int ref=int((zero+skip)%capacity);
@@ -170,6 +193,7 @@ Map analyzeNodes(const Map &track,const Map &config,const Map &options,const Job
                 skip+=run;
             }
         }
+        pair.add(a->current,a->delay,b->current,b->delay,position,count,end);
         position+=count;
         job->percent=std::min(99,int(99.*position/(end+latency)));
     }
@@ -178,7 +202,14 @@ Map analyzeNodes(const Map &track,const Map &config,const Map &options,const Job
     List summary,frequency,timeline;
     for(auto &node:stages) {
         if(node->count!=end)return error("Incomplete latency compensation");
-        summary.append(node->finish(fft,hz));
+        auto row=node->finish(fft,hz);
+        if(toneHz>0) {
+            const auto stats=toneMetrics(node->tone,hz,toneHz,0.,options,job);
+            if(job->stop())return error("Cancelled");
+            row["tone"]=stats;
+            if(flag(stats,"verifiedLevel"))for(auto key:{"thdnDb","sinad","distortionDb","snr"})row[key]=stats.value(key);
+        }
+        summary.append(row);
     }
     for(int k=1;k<=n/2;) {
         const int stop=std::min(n/2+1,std::max(k+1,qRound(k*std::exp2(1./48.))));
@@ -191,7 +222,10 @@ Map analyzeNodes(const Map &track,const Map &config,const Map &options,const Job
         for(auto &node:stages)row[node->key]=node->levels[j];
         timeline.append(row);
     }
-    return {{"trackId",str(t,"id")},{"from",from},{"to",from+double(end)/hz},{"frames",end},{"rate",hz},{"channels",channels},
+    auto transfer=frequency;
+    const auto comparison=pair.finish(a->key,b->key,transfer);
+    if(comparison.value("frames").toLongLong()!=end)return error("Incomplete pair alignment");
+    return {{"pair",comparison},{"transfer",transfer},{"toneHz",toneHz},{"trackId",str(t,"id")},{"from",from},{"to",from+double(end)/hz},{"frames",end},{"rate",hz},{"channels",channels},
         {"fft",n},{"stepHz",double(hz)/n},{"intervalSeconds",double(interval)/hz},{"latencySamples",latency},{"bypass",flag(config,"bypass")},
         {"stages",summary},{"spectrum",frequency},{"timeline",timeline},{"spectrumUnit","dBFS, max bin of channel-averaged power"},
         {"reference","source, plugin latency compensated"}};

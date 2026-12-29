@@ -1,4 +1,5 @@
 #include "Studio.h"
+#include "DspAutomation.h"
 #include "Dsd.h"
 #include "Vst.h"
 #include "Encoder.h"
@@ -24,6 +25,9 @@ Map defaults() {
 #endif
         {"theme",0},{"highContrast",false},{"accent","#62c9d4"},{"space",2},{"volume",-12.},{"mute",false},
         {"mode",0},{"restore",true},{"watch",true},{"autoplay",false},{"hotkeys",false},{"mediaKeys",true},
+        {"openPlayer",true},{"spinCover",true},{"artBackdrop",true},{"lyricSize",26},{"lyricTranslation",true},
+        {"lyricCenter",false},{"crossfade",0.},{"miniTop",true},{"playerArt",0},
+        {"miniFrame",""},{"captionsFrame",""},{"captionSize",30},{"captionColor",0},{"captionShade",1},
         {"device",""},{"exclusive",false},{"exactPcm",false},{"outRate",0},{"outBits",0},{"buffer",50},{"streamBuffer",120},{"multichannel",true},
         {"dsdPcmRate",176400},{"dsdGain",0.},{"dsdLowpass",40000},
         {"asioOut",0},{"asioIn",0},{"asioFrames",0},
@@ -34,7 +38,7 @@ Map defaults() {
         {"refLine",-18.},{"showRef",false},{"crosshair",true},{"historySec",8.},{"autoScale",true},
         {"analysisFft",4096},{"analysisWindow",0},{"overlap",4},{"silentDb",-60.},{"autoAnalyze",true},{"ambix",false},
         {"cache",true},{"batchWorkers",0},{"batchPriority",0},{"analysisChannel",0},{"low",0.},{"high",0.},{"audioBits",24},{"audioRate",0},{"audioCodec","wav"},{"audioKbps",192},
-        {"deviceFollow",true},{"showTips",true},{"languageVersion",1},{"meterZoom",1.},{"textScale",1.}};
+        {"deviceFollow",true},{"resumeEndpoint",false},{"showTips",true},{"languageVersion",1},{"meterZoom",1.},{"textScale",1.}};
 }
 Map defaultGenerator() {
     return {{"kind",1},{"freq",997.},{"end",18000.},{"level",-18.},{"seconds",30.},{"rate",48000},
@@ -58,8 +62,9 @@ Map preferences(const Map &stored,const Map &current,bool project) {
 #ifndef AURALIS_LITE
         "aiBackend","aiVram","aiOverlap","aiChunk","aiPrecision",
 #endif
-        "theme","highContrast","accent","textScale","device","exclusive","exactPcm","outRate","outBits","buffer",
-        "multichannel","deviceFollow","asioIn","asioOut","asioFrames","streamBuffer","mediaKeys","hotkeys","volume","mute","watch",
+        "theme","highContrast","accent","textScale","openPlayer","spinCover","artBackdrop","lyricSize","lyricTranslation",
+        "lyricCenter","crossfade","miniTop","playerArt","miniFrame","captionsFrame","captionSize","captionColor","captionShade","device","exclusive","exactPcm","outRate","outBits","buffer",
+        "multichannel","deviceFollow","resumeEndpoint","asioIn","asioOut","asioFrames","streamBuffer","mediaKeys","hotkeys","volume","mute","watch",
         "restore","autoAnalyze","autoplay","cache","batchWorkers","batchPriority","showTips"})p[key]=current.value(key);
     if(str(p,"language")!="en")p["language"]="zh";
     if(!QRegularExpression("^#[0-9a-fA-F]{6}$").match(str(p,"accent")).hasMatch())p["accent"]="#62c9d4";
@@ -75,6 +80,9 @@ Map preferences(const Map &stored,const Map &current,bool project) {
     clamp("aiBackend",0,3);clamp("aiVram",0,65536);clamp("aiOverlap",5,75);choice("aiChunk",{0,2,4,8});clamp("aiPrecision",0,2);
 #endif
     clamp("theme",0,2);clamp("space",0,7);clamp("mode",0,3);clamp("volume",-80,0);
+    clamp("captionSize",18,46);clamp("captionColor",0,4);clamp("captionShade",0,3);
+    for(auto key:{"miniFrame","captionsFrame"})if(str(p,key).size()>512)p[key]="";
+    clamp("crossfade",0,8);clamp("lyricSize",16,42);clamp("playerArt",0,1);
     clamp("asioIn",0,255);clamp("asioOut",0,255);clamp("textScale",.92,1.16);
     clamp("streamBuffer",20,800);clamp("buffer",10,300);clamp("resampler",0,2);clamp("cutoff",.8,.995);
     clamp("speed",.5,2);clamp("pitch",-12,12);clamp("normalization",0,3);clamp("target",-30,-8);
@@ -111,6 +119,20 @@ Map generatorOptions(const Map &input) {
 bool keyIn(const QString &key,const char *keys) {return QString::fromLatin1(keys).split(' ').contains(key);}
 }
 Studio::Studio(QString dir,QObject *p):QObject(p),directory(std::move(dir)),m_library(directory,this) {
+    // Keep an active line mounted when artwork, play counts or lyric offset change.
+    connect(this,&Studio::currentChanged,this,[this,previous=List{}]() mutable {
+        const auto next=lyrics();
+        if(previous==next)return;
+        previous=next;emit lyricsChanged();
+    });
+    sleepTimer.setInterval(500);
+    connect(&sleepTimer,&QTimer::timeout,this,[this]{
+        if(!sleepDeadline.hasExpired()) {emit sleepChanged();return;}
+        sleepTimer.stop();emit sleepChanged();
+        reconnectDevice.clear();
+        if(m_status==1)pause();
+        emit message(trText("定时播放已结束","Sleep timer finished"));
+    });
     workers.setMaxThreadCount(std::clamp(QThread::idealThreadCount()/3,2,6));
     workers.setExpiryTimeout(10000);
     meterPool.setMaxThreadCount(1);
@@ -136,6 +158,7 @@ Studio::Studio(QString dir,QObject *p):QObject(p),directory(std::move(dir)),m_li
     readAnalyzers();
     connect(this,&Studio::dspChanged,this,[this]{
         if(!m_nodes.isEmpty())emit nodesChanged();
+        if(profiling())profile(true,true);
     });
     connect(&m_library,&Catalog::imported,this,[this](const QStringList &ids,int action) {
         receiveTracks(ids,action);
@@ -164,7 +187,7 @@ Studio::Studio(QString dir,QObject *p):QObject(p),directory(std::move(dir)),m_li
         if(updated) {syncList();emit queueChanged();}
         if(id()==uid) {
             bool modified=entry.value("stamp")!=m_current.value("stamp");
-            if(entry.value("lyricRev")!=m_current.value("lyricRev"))m_lyrics=m_library.lyricsFor(entry);
+            if(entry.value("lyricRev")!=m_current.value("lyricRev"))m_lyrics=m_library.lyricsFor(entry,&m_lyricSource);
             m_current=entry;setDsdOptions(m_current,m_prefs);emit currentChanged();
             if(modified) refreshCurrent();
         }
@@ -208,7 +231,7 @@ Studio::Studio(QString dir,QObject *p):QObject(p),directory(std::move(dir)),m_li
             else {
                 if(old.value("lyrics")!=m_current.value("lyrics") || old.value("lyricRev")!=m_current.value("lyricRev") ||
                    old.value("sidecar")!=m_current.value("sidecar") || old.value("sidecarVersion")!=m_current.value("sidecarVersion"))
-                    m_lyrics=m_library.lyricsFor(m_current);
+                    m_lyrics=m_library.lyricsFor(m_current,&m_lyricSource);
                 emit currentChanged();
             }
         }
@@ -216,6 +239,25 @@ Studio::Studio(QString dir,QObject *p):QObject(p),directory(std::move(dir)),m_li
     });
     connect(&engine,&Engine::state,this,[this](int serial,const Map &info){
         if(serial!=sessionId || !m_status) return;
+        if(profiling() && !blind()) {
+            PerfFrame stats;
+            if(engine.performance.latest(stats) && stats.serial==serial && stats.revision==engine.performance.revision.load()) {
+                auto result=stats.describe();
+                for(auto key:{"underruns","driverUnderruns","driverOverruns","driverResyncs","discontinuities","clockPpm",
+                              "clockJitterMs","clockFitSeconds","asio","bufferMs","pluginLatency","buffered"})
+                    if(info.contains(key))result[key]=info.value(key);
+                result["meterDrops"]=engine.bus.drops.load()-meterDropBase;
+                result["position"]=info.value("position");
+                result["device"]=info.value("name");
+                result["session"]=serial;
+                auto point=result;point.remove("stages");point.remove("device");
+                point["time"]=number(perfHistory.value(perfHistory.size()-1).toMap(),"time")+stats.elapsed;
+                perfHistory.append(point);
+                if(perfHistory.size()>150)perfHistory.removeFirst();
+                result["timeline"]=perfHistory;
+                m_performance=std::move(result);emit performanceChanged();
+            }
+        }
         const auto previous=m_device.value("effectStatus").toMap(),current=info.value("effectStatus").toMap();
         for(auto it=current.cbegin();it!=current.cend();++it) {
             auto now=it.value().toMap(),old=previous.value(it.key()).toMap();
@@ -237,17 +279,30 @@ Studio::Studio(QString dir,QObject *p):QObject(p),directory(std::move(dir)),m_li
             }
         }
     });
-    connect(&engine,&Engine::advanced,this,[this](int serial,const QString &uid){
+    connect(&engine,&Engine::advanced,this,[this](int serial,const QString &uid,double position){
         if(serial!=sessionId) return;
         int index=nextIndex;
         if(index<0 || index>=m_queue.size() || str(m_queue.at(index).toMap(),"id")!=uid) {
             index=-1;
             for(int i=0;i<m_queue.size();i++) if(str(m_queue.at(i).toMap(),"id")==uid){index=i;break;}
         }
-        if(index>=0) selectTrack(index,true,true); else stop();
+        if(index>=0) selectTrack(index,true,true,position); else stop();
     });
     connect(&engine,&Engine::ended,this,[this](int serial,const QString &error){
         if(serial!=sessionId) return;
+        const bool invalid=error.contains("88890004",Qt::CaseInsensitive) || error.contains("88890026",Qt::CaseInsensitive);
+        const auto output=str(m_prefs,"device");
+        if(invalid && !output.isEmpty() && !output.startsWith("asio:") && !compareOn &&
+           !m_dsdMode && isFile(m_current) && !flag(m_prefs,"exclusive")) {
+            holdForOutput();
+            QTimer::singleShot(500,this,&Studio::refreshDevices);
+            return;
+        }
+        if(invalid && m_status==2 && !compareOn && !m_dsdMode && isFile(m_current)) {
+            resumeByRestart=true;
+            refreshDevices();
+            return;
+        }
         finishListening();
         setStatus(0);
         if(integer(m_device,"dsdMode"))updateDevices();
@@ -258,7 +313,6 @@ Studio::Studio(QString dir,QObject *p):QObject(p),directory(std::move(dir)),m_li
                 notifyError(trText("DSD 直通已停止，未切换设备","DSD passthrough stopped, no device switch")+" · "+error);
                 return;
             }
-            bool invalid=error.contains("88890004",Qt::CaseInsensitive) || error.contains("88890026",Qt::CaseInsensitive);
             if(invalid && flag(m_prefs,"deviceFollow",true) && str(m_prefs,"device").isEmpty() && !flag(m_prefs,"exclusive")
                  && str(m_current,"type")!="capture" && (!lastRecovery.isValid() || lastRecovery.elapsed()>4000)) {
                 lastRecovery.restart();
@@ -270,6 +324,9 @@ Studio::Studio(QString dir,QObject *p):QObject(p),directory(std::move(dir)),m_li
                     else notifyError(trText("未找到可用的音频输出","No audio output is available"));
                 });
             } else notifyError(trText("音频引擎","Audio engine")+" · "+error);
+        } else if(sleepAtEnd && !compareOn && !isLive(m_current)) {
+            sleepAfter(0);m_position=0;emit positionChanged();
+            emit message(trText("已在曲末停止","Stopped at the end of the track"));
         } else if(!compareOn && !isLive(m_current) && nextIndex>=0) choose(nextIndex,true);
         else {m_position=0;emit positionChanged();}
     });
@@ -334,6 +391,31 @@ void Studio::notifyError(const QString &v) {
     spdlog::warn("{}",v.toStdString());
     emit message(v);
 }
+void Studio::holdForOutput() {
+    // A named shared endpoint is never replaced with a different endpoint.
+    // Only opt-in, previously playing local PCM may resume when it returns.
+    const auto output=str(m_prefs,"device");
+    const bool automatic=m_status==1 && flag(m_prefs,"resumeEndpoint") && !integer(m_current,"dsdRate") &&
+        (!lastRecovery.isValid() || lastRecovery.elapsed()>4000);
+    sessionId=engine.stop();engine.bus.discard();resumeByRestart=true;setStatus(2);
+    reconnectSession=sessionId;
+    reconnectDevice=automatic?output:QString{};
+    updateDevices();scheduleSave();
+    emit message(automatic?trText("输出断开，90 秒内重连同一设备可自动继续","Output lost. Waiting up to 90 s for this device."):
+        trText("输出已断开，已保留暂停位置","Output disconnected. Playback paused at the saved position."));
+    if(automatic)QTimer::singleShot(90000,this,[this,generation=sessionId]{
+        if(reconnectSession==generation)reconnectDevice.clear();
+    });
+}
+void Studio::recoverOutput() {
+    if(reconnectDevice.isEmpty() || reconnectSession!=sessionId || m_status!=2 || !resumeByRestart ||
+       !flag(m_prefs,"resumeEndpoint") || str(m_prefs,"device")!=reconnectDevice || compareOn || m_dsdMode ||
+       flag(m_prefs,"exclusive") || !isFile(m_current) || taskType=="sweep" || integer(m_current,"dsdRate"))return;
+    if(str(m_device,"id")!=reconnectDevice)return;
+    reconnectDevice.clear();lastRecovery.restart();
+    emit message(trText("原输出已重连，继续播放","Output reconnected. Resuming playback.")+" · "+str(m_device,"name"));
+    startEngine();
+}
 void Studio::refreshDevices() {
     m_outputs=Endpoint::devices(false); m_inputs=Endpoint::devices(true);
     auto asio=AsioPort::devices();m_outputs+=asio;m_inputs+=asio;
@@ -344,14 +426,20 @@ void Studio::refreshDevices() {
         m_dsdMode=0;emit prefsChanged();
         emit message(trText("所选设备已断开，DSD 直通已关闭","Device disconnected. DSD passthrough disabled."));
     }
-    updateDevices();emit devicesChanged();
+    const auto output=str(m_prefs,"device");
+    if(m_status && !resumeByRestart && !output.isEmpty() && !output.startsWith("asio:") &&
+       !compareOn && !m_dsdMode && !flag(m_prefs,"exclusive") && isFile(m_current) &&
+       str(m_device,"id")==output &&
+       std::none_of(m_outputs.cbegin(),m_outputs.cend(),[&](const QVariant &entry){return str(entry.toMap(),"id")==output;}))
+        holdForOutput();
+    updateDevices();emit devicesChanged();recoverOutput();
     if(m_status && flag(m_prefs,"deviceFollow",true) && str(m_prefs,"device").isEmpty() && !flag(m_prefs,"exclusive")
        && str(m_current,"type")!="capture" && !str(m_device,"id").isEmpty()) {
         for(const auto &v:std::as_const(m_outputs)) {
             auto endpoint=v.toMap();
             if(flag(endpoint,"default") && str(endpoint,"id")!=str(m_device,"id")) {
                 if(m_status==1)startEngine();
-                else {sessionId=engine.stop();setStatus(0);updateDevices();}
+                else {sessionId=engine.stop();resumeByRestart=true;updateDevices();}
                 emit message(trText("系统默认输出已切换","Default output changed")+" · "+str(endpoint,"name"));
                 break;
             }
@@ -359,13 +447,14 @@ void Studio::refreshDevices() {
     }
 }
 void Studio::updateDevices() {
-    if(m_status!=0) return;
+    if(m_status!=0 && !(m_status==2 && resumeByRestart)) return;
     QString requested=str(m_prefs,"device");
     m_device={};
     for(const auto &v:m_outputs) {
         auto dev=v.toMap();
         if((requested.isEmpty() && flag(dev,"default")) || requested==str(dev,"id")) {m_device=dev;break;}
     }
+    if(m_status==2 && resumeByRestart)m_device["pendingRestart"]=true;
     m_device["exclusive"]=flag(m_prefs,"exclusive") || requested.startsWith("asio:");
     if(flag(m_device,"exclusive")) m_device["rate"]=integer(m_prefs,"outRate")?integer(m_prefs,"outRate"):safeRate(m_current);
     emit deviceChanged();
@@ -427,8 +516,8 @@ Map Studio::cleanLayouts(const Map &input) {
             limit("view",2);
             const auto p=raw.value("filter").toMap();
             if(!p.isEmpty())page["filter"]=Map{{"query",str(p,"query").left(1024)},{"value",str(p,"value").left(32768)},
-                {"group",std::clamp(integer(p,"group"),0,8)},{"smart",std::clamp(integer(p,"smart"),0,14)},
-                {"sort",std::clamp(integer(p,"sort"),0,15)},{"reverse",flag(p,"reverse",true)}};
+                {"group",std::clamp(integer(p,"group"),0,8)},{"smart",std::clamp(integer(p,"smart"),0,15)},
+                {"sort",std::clamp(integer(p,"sort"),0,16)},{"reverse",flag(p,"reverse",true)}};
         }
         if(i==2) {
             limit("layout",4,2);
@@ -437,14 +526,14 @@ Map Studio::cleanLayouts(const Map &input) {
             page["dock"]=raw.value("dock").toMap();
             page["floating"]=raw.value("floating").toList().mid(0,8);
         }
-        if(i==3){limit("kind",19);page["split"]=bounded(raw,"split",.38,.22,.72);}
-        if(i==4)limit("tab",7);
+        if(i==3){limit("kind",24);page["split"]=bounded(raw,"split",.38,.22,.72);}
+        if(i==4)limit("tab",8);
         if(i>=5) {
             if(raw.contains("screen"))page["screen"]=str(raw,"screen").left(256);
             for(auto k:{"width","height","x","y"})if(raw.contains(k))
                 page[k]=std::clamp(integer(raw,k),-65536,65536);
         }
-        if(i==5)limit("mode",13,1);
+        if(i==5)limit("mode",15,1);
         if(i==6 && dspOrder().contains(str(raw,"module")))page["module"]=str(raw,"module");
         if(i==7){limit("method",6);page["calibration"]=bounded(raw,"calibration",94,-200,200);}
         result[key]=page;
@@ -453,11 +542,12 @@ Map Studio::cleanLayouts(const Map &input) {
 }
 void Studio::restore(const Map &state,bool project) {
     priorEq.clear();
-    if(project) {m_dsdMode=0;stop();leaveCompare();cancelJob();diff.reset();lastCompare.clear();m_library.cancelScan();}
-    priorityRows.clear();
+    if(project) {m_duplicates.clear();emit duplicatesChanged();m_benchmark.clear();emit benchmarkChanged();m_dsdMode=0;stop();leaveCompare();cancelJob();diff.reset();lastCompare.clear();m_library.cancelScan();}
+    priorityRows.clear();clearShuffle();
+    if(project)sleepAfter(0);
     m_prefs=preferences(state.value("settings").toMap(),m_prefs,project);
     m_generator=generatorOptions(state.value("generator").toMap());
-    m_dsp=normalizeDsp(state.value("dsp").toMap());
+    m_snapshots.clear();m_dsp=normalizeDsp(state.value("dsp").toMap());
     ++m_pluginRequest;m_pluginBusy=false;
     dspPresets=state.value("presets").toMap();m_layouts=cleanLayouts(state.value("layouts").toMap());
     annotations=state.value("annotations").toMap();m_history=state.value("history").toList().mid(0,200);
@@ -508,7 +598,7 @@ void Studio::restore(const Map &state,bool project) {
         }
         if(isLive(item)) {
             if(str(item,"type")!="stream")return {};
-            auto stream=streamTrack(str(item,"path"),integer(item,"rawRate"),integer(item,"rawChannels",2));
+            auto stream=streamTrack(str(item,"path"),integer(item,"rawRate"),integer(item,"rawChannels",2),integer(item,"rawBits",16));
             if(!stream.isEmpty() && !previousId.isEmpty())stream["id"]=previousId;
             return stream;
         }
@@ -608,7 +698,7 @@ Map Studio::analysisOptions() const {
 }
 Map Studio::details() const {
     if(!full) return {};
-    return {{"silence",full->silence},{"clips",full->clips},{"chords",full->chords},{"beats",full->beats},
+    return {{"diagnostics",full->diagnostics},{"silence",full->silence},{"clips",full->clips},{"chords",full->chords},{"beats",full->beats},
         {"sections",full->sections},{"onsets",full->onsets},{"options",full->options},{"rate",full->rate},{"seconds",full->end-full->begin}};
 }
 void Studio::selectBand(double low,double high) {
@@ -669,17 +759,18 @@ void Studio::setting(const QString &key,const QVariant &value) {
     if(key=="volume" || key=="mute") {refreshLevel(); if(integer(m_prefs,"tap")==2 && !m_status) previewSoon();}
     if(key=="language") {emit queueChanged(); emit currentChanged(); emit compareChanged();emit jobChanged();}
     if(key=="watch") m_library.setWatching(value.toBool());
-    if(key=="mode") planNext();
+    if(key=="mode") {clearShuffle();planNext();}
     if(key=="deviceFollow" && value.toBool())refreshDevices();
+    if(key=="resumeEndpoint" || key=="device" || key=="exclusive")reconnectDevice.clear();
     if(key=="fps") scheduleMeter();
     if(keyIn(key,"tap fft window channel average")) {
         ++meterRevision;previewSoon();
     } else if(keyIn(key,"octaves smooth decay")) {
         previewSoon();
     }
-    if(keyIn(key,"device exclusive exactPcm dsdPcmRate dsdLowpass dsdGain outRate outBits buffer streamBuffer asioOut asioIn asioFrames multichannel resampler cutoff dither normalization target avoidClip speed pitch")) {
+    if(keyIn(key,"device exclusive exactPcm dsdPcmRate dsdLowpass dsdGain outRate outBits buffer streamBuffer asioOut asioIn asioFrames multichannel resampler cutoff dither normalization target avoidClip speed pitch crossfade")) {
         if(m_status==1) startEngine();
-        else if(m_status==2) { sessionId=engine.stop();setStatus(0); }
+        else if(m_status==2) {sessionId=engine.stop();resumeByRestart=true;}
         updateDevices();
     }
     if(keyIn(key,"analysisFft analysisWindow overlap silentDb analysisChannel ambix")) {
@@ -699,20 +790,36 @@ void Studio::resetSettings(const QString &area) {
         armDsd(0,{});
         const bool changedDsd=integer(m_prefs,"dsdPcmRate")!=integer(def,"dsdPcmRate") ||
             integer(m_prefs,"dsdLowpass")!=integer(def,"dsdLowpass") || number(m_prefs,"dsdGain")!=number(def,"dsdGain");
-        for(const auto &k:{"device","exclusive","exactPcm","dsdPcmRate","dsdLowpass","dsdGain","outRate","outBits","buffer","asioOut","asioIn","asioFrames","streamBuffer","dither","resampler","cutoff","normalization","multichannel","speed","pitch"}) m_prefs[k]=def[k];
+        for(const auto &k:{"device","exclusive","exactPcm","dsdPcmRate","dsdLowpass","dsdGain","outRate","outBits","buffer","asioOut","asioIn","asioFrames","streamBuffer","dither","resampler","cutoff","normalization","multichannel","speed","pitch","crossfade"}) m_prefs[k]=def[k];
         if(changedDsd && (integer(slotA,"dsdRate") || integer(slotB,"dsdRate"))) {
             if(compareOn)leaveCompare();
             if(taskType=="compare")cancelJob();
             setDsdOptions(slotA,m_prefs);setDsdOptions(slotB,m_prefs);resetCompare();
         }
         if(changedDsd && integer(m_current,"dsdRate"))refreshCurrent();
-        if(m_status==1)startEngine();else {if(m_status==2){sessionId=engine.stop();setStatus(0);}updateDevices();}
+        if(m_status==1)startEngine();else {if(m_status==2){sessionId=engine.stop();resumeByRestart=true;}updateDevices();}
     } else if(area=="generator") { m_generator=defaultGenerator();emit generatorChanged(); }
     emit prefsChanged();scheduleSave();
 }
 void Studio::refreshLevel(){engine.setLevel(number(m_prefs,"volume",-12.),flag(m_prefs,"mute"));}
+List Studio::envelopeParams() const {
+    List out;
+    for(const auto &p:automation::parameters)out.append(Map{{"key",p.key},{"module",p.module},{"cn",p.cn},{"en",p.en},{"unit",p.unit},{"lo",p.lo},{"hi",p.hi}});
+    return out;
+}
+bool Studio::setEnvelope(const QString &key,const List &points) {
+    List clean;
+    if(!automation::canonical(key,points,clean))return false;
+    auto lanes=m_dsp.value("envelopes").toMap();
+    if(clean.isEmpty())lanes.remove(key);else lanes[key]=clean;
+    if(lanes!=m_dsp.value("envelopes").toMap()) {
+        m_dsp["envelopes"]=lanes;
+        emit dspChanged();dspTimer.start(45);scheduleSave();
+    }
+    return true;
+}
 void Studio::changeDsp(const QString &key,const QVariant &value) {
-    if(!m_dsp.contains(key) || key=="effects" || key=="automation") return;
+    if(!m_dsp.contains(key) || key=="effects" || key=="automation" || key=="envelopes") return;
     if(key=="vst" && value.toBool() && !vstReady()) {
         emit message(trText("请先添加并启用插件","Add and enable a plugin first"));emit dspChanged();return;
     }
@@ -750,6 +857,16 @@ void Studio::rebuildDsp() {
 List Studio::frequencies(int bands) const {return arrayValues(eqFrequencies(bands));}
 void Studio::preset(const QString &action,const QString &name) {
     if(name.trimmed().isEmpty()) return;
+    if(action=="store" || action=="recall") {
+        if(name!="A" && name!="B")return;
+        if(action=="store")m_snapshots[name]=m_dsp;
+        else if(m_snapshots.contains(name)) {
+            ++m_pluginRequest;m_pluginBusy=false;priorEq.clear();dspTimer.stop();
+            m_dsp=normalizeDsp(m_snapshots.value(name).toMap());
+            rebuildDsp();scheduleSave();
+        }
+        emit presetsChanged();return;
+    }
     if(action=="save") dspPresets[name]=m_dsp;
     else if(action=="remove") dspPresets.remove(name);
     else if(dspPresets.contains(name)) {++m_pluginRequest;m_pluginBusy=false;priorEq.clear();m_dsp=normalizeDsp(dspPresets[name].toMap());rebuildDsp();}
@@ -795,11 +912,7 @@ Map Studio::diagnostics() const {
             case QSGRendererInterface::Software:api="Software";break;
             default:api="Qt Quick";
         }
-#ifdef AURALIS_FFTW
-        auto fft=QString::fromLatin1(fftwf_version);
-#else
-        auto fft=QStringLiteral("FFmpeg RDFT");
-#endif
+        auto fft=QString::fromLatin1(Fourier::backendName());
         return Map{{"qt",QString::fromLatin1(qVersion())},{"cpu",QSysInfo::currentCpuArchitecture()},{"os",QSysInfo::prettyProductName()},
             {"graphics",api},{"fft",fft},{"av",QString::fromLatin1(av_version_info()).section('-',0,0)},{"simd",QString::fromLatin1(simdTarget())},
             {"threads",QThread::idealThreadCount()}};
@@ -824,5 +937,16 @@ Map Studio::diagnostics() const {
     values["workers"]=workers.activeThreadCount();values["drops"]=engine.bus.drops.load();
     values["fts"]=m_library.fullText();values["library"]=m_library.total();values["fps"]=integer(m_prefs,"fps");
     return values;
+}
+void Studio::profile(bool enabled,bool reset) {
+    if(enabled && blind())return;
+    if(!reset && enabled==profiling())return;
+    if(reset || enabled) {
+        ++engine.performance.revision;
+        meterDropBase=engine.bus.drops.load();
+        m_performance.clear();perfHistory.clear();
+    }
+    engine.performance.enabled.store(enabled);
+    emit performanceChanged();
 }
 }

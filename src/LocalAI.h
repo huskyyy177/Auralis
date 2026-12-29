@@ -23,6 +23,7 @@ public:
     Map state() const {return status;}
     List queued() const;
     List recent() const;
+    Q_INVOKABLE QVariantMap evidence(const QString &id) const;
     Map result(const QString &ticket,const QString &operation) const;
     static bool saveResult(const Map &data,const QString &path,const QString &format);
     Q_INVOKABLE bool manage(const QString &ticket,const QString &action);

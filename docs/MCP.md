@@ -1,6 +1,6 @@
 # 用 AI 控制 Auralis · MCP
 
-Auralis 1.2.0 自带原生 Windows x64 MCP 服务器 **AuralisMcp.exe**。它通过标准输入和标准输出收发 JSON-RPC，能够接入支持 stdio 的 AI 客户端。服务端无需 Python、Node、API Key 或额外下载模型。
+Auralis 1.3.0 自带原生 Windows x64 MCP 服务器 **AuralisMcp.exe**。它通过标准输入和标准输出收发 JSON-RPC，能够接入支持 stdio 的 AI 客户端。服务端无需 Python、Node、API Key 或额外下载模型。
 
 [接入配置](#接入配置) · [权限与数据](#权限与数据) · [工具清单](#工具清单) · [分析流程](#分析流程) · [Python 示例](#python-示例) · [English](#english-quick-start)
 
@@ -69,7 +69,7 @@ args = ["--standalone"]
 
 ## 工具清单
 
-以下 28 个工具的完整名称均带 `auralis_` 前缀。执行 `.\AuralisMcp.exe --tools` 可随时输出本版本的全部参数、枚举、单位和范围。`--help` 与 `--version` 只显示帮助或版本。
+以下 31 个工具的完整名称均带 `auralis_` 前缀。执行 `.\AuralisMcp.exe --tools` 可随时输出本版本的全部参数、枚举、单位和范围。`--help` 与 `--version` 只显示帮助或版本。
 
 | 工具 | 用途 | 关键参数或结果 |
 |---|---|---|
@@ -84,18 +84,21 @@ args = ["--standalone"]
 | `auralis_series` | 读取数值序列、时频图列和 IR | source、name、ticket、column、offset、limit |
 | `auralis_samples` | 按需解码原始或对齐 PCM | source 为 track、A、B、compare。用 frame 或 from 选起点，frames 为 1–32,768 |
 | `auralis_probe` | 读取指定时频位置 | time、hz，另可用 refineLength 请求后台局部细化 |
+| `auralis_diagnose` | 在当前整轨分析中找出有测量依据的事件 | query、ticket、models、table、offset、limit。省略 table 查看 filters 和可用表 |
+| `auralis_duplicates` | 按声音筛选可能重复的录音 | ids 为 2–4096 个库内 ID，minimum 为 0.70–0.99。查看 pairs，源文件保持原样 |
+| `auralis_benchmark` | 在同一时间轴比较录音版本与相对时钟 | ids 首项作参考，共 2–65 个。metric、drift、polarity、fft、match、peaq、fullScaleSpl |
 | `auralis_compare` | 亚采样对齐、时钟漂移、极性、匹配、残差、相位和感知评价 | auto、anchor、drift、polarity、match、offset、ppm、fft、peaq、fullScaleSpl |
 | `auralis_abx` | 监听切换、盲听与统计 | action 详见下文。盲听中不返回 X 身份和分析报告 |
-| `auralis_measure` | 单音、双音、IR、双通道测量 | method 为 tone、dual、impulse、transfer、deconvolve。from、duration、channel、房间和校准参数 |
+| `auralis_measure` | 单音、双音、IR、双通道测量 | method 为 tone、dual、impulse、transfer、deconvolve。from、duration、channel、harmonics、bandLowHz、bandHighHz、房间和校准参数 |
 | `auralis_sweep` | 生成扫频、分析录音或现场测量 | action 为 plan、render、recording 或 start。只有 start 会发声 |
 | `auralis_transport` | 播放与定位 | action 为 play、pause、stop、seek、previous、next。seek 另给 time |
-| `auralis_live` | 查看或配置实时仪表 | tap、node、fft、window、channel、average、smooth、reset |
+| `auralis_live` | 查看或配置实时仪表 | tap、node、fft、window、channel、average、smooth、reset、profile、resetProfile |
 | `auralis_capture` | 列出设备或开始输入采集 | action 为 devices、microphone、loopback，可给 device |
 | `auralis_view` | 打开桌面页面与指定分析子面板 | page、detail。见下方工作区表 |
 | `auralis_dsp` | 查看、调整 DSP 或应用校正 | action 为 get、set、applyEq、undoEq。先 get 查可用键和 activeNodes |
 | `auralis_correction` | 拟合房间或耳机参数 EQ | responsePath、targetPath、headphones、bands、targetTilt、eqMaxHz、maxBoost |
 | `auralis_effect` | 查看延迟、恢复状态、已信任插件的参数和自动化 | index、id、value、points。参数值 0–1，时间为源音频秒数 |
-| `auralis_nodes` | 同一遍解码测量多个 DSP 节点 | nodes、from、duration、fft、multichannel。报告含 stages、timeline、spectrum |
+| `auralis_nodes` | 同一遍解码测量多个 DSP 节点 | nodes、pairA、pairB、pairChannel、toneHz、harmonics、bandLowHz、bandHighHz、from、duration、fft、multichannel |
 | `auralis_extension` | 发现并执行分析插件 | action 为 list 或 run，另给 id、parameters、from、duration |
 | `auralis_ai` | 提交本机推理 | operation、id、priority、compute、precision、vramMiB、chunkSeconds 等 |
 | `auralis_ai_result` | 按任务查询模型、分轨、音高、音符、转录等 | operation 为 models 或原任务类型，可给 ticket 和翻页参数 |
@@ -131,7 +134,7 @@ args = ["--standalone"]
 
 正 offset 表示在 A 的该时刻向 B 的后方取样。在线性模式中，B 的读取时间等于 `t + offset + t × appliedPpm / 1e6`。检查实际采用的 appliedMode、alignmentReliable、polarityKnown、inverted、flipB、inliers、windowsExamined、coverage 和 fitErrorSamples。driftStdErrorPpm 是线性拟合的形式标准误，不能代表实际设备的误差上限。只有确认两路整体反相并希望消去差异时才选 `polarity="correct"`。`invert` 会强制反转 B。手动方式用 `{"auto":false,"offset":0.00125,"ppm":18.4}`。
 
-对于稳定的数字拷贝可用 fixed。对不同的采样时钟先用 linear。磁带或转速波动可用 nonlinear，查看锚点，避免用时间变形掩盖真实编辑。综合评分前先检查时间、参考顺序和电平。PEAQ 的 peaq 字段包含 available、model、odg、di 或原因，详细测量量在 peaqMovs。以 A 为参考，fullScaleSpl 默认 92，范围 60–120 dB SPL。支持 basic、advanced 或 off。GstPEAQ 提供研究性估计，未满足全部 ITU-R BS.1387-1 符合性容差。不能作为认证或主观 MOS。独立的 Bark 掩蔽结果在 perception 和 masking。
+对于稳定的数字拷贝可用 fixed。对不同的采样时钟先用 linear。磁带或转速波动可用 nonlinear，查看锚点，避免用时间变形掩盖真实编辑。综合评分前先检查时间、参考顺序和电平。PEAQ 的 peaq 字段包含 available、model、odg、di 或原因，详细测量量在 peaqMovs。以 A 为参考，fullScaleSpl 默认 92，范围 60–120 dB SPL。支持 basic、advanced、both 或 off。both 会另外给出 peaqAdvanced。GstPEAQ 提供研究性估计，未满足全部 ITU-R BS.1387-1 符合性容差。不能作为认证或主观 MOS。独立的 Bark 掩蔽结果在 perception 和 masking。
 
 **其他结果**
 
@@ -140,13 +143,19 @@ args = ["--standalone"]
 - `auralis_series({"source":"compare","name":"heat","column":12,"ticket":"比较票据"})` 返回一列差分声谱，另可查 spectrum 或 wave。`auralis_export({"source":"residual","ticket":"比较票据"})` 导出立体声 float WAV。alignedA、alignedB 也可导出。只包含有效重叠区，沿用这次对比的增益、极性和时间校正，无额外归一化。
 - 桌面监听可用 `auralis_abx` 的 listenA、listenB、null、leave。开始盲听用 start，试听 X 用 listenX，提交 answerA 或 answerB。abort 放弃当前轮，stats 看累计结果和单侧精确二项 p 值、95% Wilson 区间，reset 清空统计。预先约定轮数，勿按中途 p 值决定是否停止。
 
+### 多录音比较和查重
+
+先用 `auralis_library` 取得曲目 ID。调用 `auralis_benchmark({"ids":["参考ID","版本一ID","版本二ID"],"metric":"weightedLsd","drift":"linear","polarity":"detect","peaq":"off"})`。等待任务完成，在 `auralis_report` 中使用 `source="benchmark"` 和结果票据。entries 列出各版本、指标与未入选理由。anchors 是有效对齐依据，relativeClocks 是有足够证据的相对时钟，changes 和 bands 可用于定位差异。nullDepth、basicOdg、advancedOdg 越高越好，nmr、weightedLsd 越低越好。ODG 排名需要相应的模型结果。比较录音不能同步实体设备。
+
+`auralis_duplicates({"ids":["曲目一ID","曲目二ID"],"minimum":0.84})` 只比较时长相差 2 秒以内的录音。在 `auralis_report` 中使用 `source="duplicates"`、`table="pairs"`。三个位置至少两处匹配才进入候选。先核对延迟、相关度和极性，再试听版本。该接口不会删除、移动或合并文件。
+
 ### 检查整轨、选区和多声道
 
 > 分析当前音频的综合响度、最大真峰、静音区、满幅采样和声道相关矩阵。把异常发生的位置列出来，结合该时间段的波形、声谱和原始样本判断。四声道只有在录音元数据或我明确说明是 AmbiX 时才按一阶声场解释。
 
 1. 运行 `auralis_analyze({"scope":"track","analysisFft":8192,"analysisWindow":0,"overlap":4})`。先取 source 为 track 的报告。clipSamples 是满幅采样点数，clips 表是事件。channelInfo、speakerChannels、channelPairs、channelBands、energyPath 提供原始通道与空间读数。AmbiX 使用 ACN/SN3D 的 W、Y、Z、X 顺序。
 2. `auralis_range({"from":12,"to":18,"low":250,"high":2500,"label":"中频片段"})` 保存选区和标记，再执行 `auralis_analyze({"scope":"selection"})`。读取 selection 对应的单独票据。频带只限定能量测量。选区音频导出仍覆盖全部频率。
-3. 已做整轨分析后执行 `auralis_analyze({"scope":"scales"})`。使用整轨或多分辨率票据调用 `auralis_series({"source":"track","name":"cqt","column":10})`，也可选 morlet、mel 或 heat。每列从低频到高频，读取 timeCenter、hz、db、resolutionDb。图像数据有显示量化，精确幅度应取 spectrum、psd 或 PCM。频谱从 0 Hz 起，步长见 stepHz。
+3. 已做整轨分析后执行 `auralis_analyze({"scope":"scales"})`。使用整轨或多分辨率票据调用 `auralis_series({"source":"track","name":"cqt","column":10})`，也可选 morlet、mel、heat 或 multi。multi 在整轨分析时生成，返回各窗长度和切换频率。其他新增数列包括 stereoCorr、stereoWidth、phaseBins、bass、midrange、treble 和 flatnessHistory。每列从低频到高频，读取 timeCenter、hz、db、resolutionDb。图像数据有显示量化，精确幅度应取 spectrum、psd 或 PCM。频谱从 0 Hz 起，步长见 stepHz。
 4. 多个时间标记用 scope 为 markers 的任务。处理多个曲目时传 `{"scope":"batch","ids":["曲库 ID 1","曲库 ID 2"]}`，结果按去重后的输入顺序保留。用 `{"source":"batch","table":"entries","ticket":"批量票据"}` 查看各曲目成功或错误，整批采用全频、全声道。JSON 包含失败行，CSV、HTML 和 PDF 只输出成功行。
 
 ### 测量房间和拟合 EQ
@@ -160,11 +169,24 @@ args = ["--standalone"]
 - 读取 source 为 measure 的报告。查看 fits 中各段的 valid、r2、minRangeDb、observedFromDb、observedToDb 和 reason。可分页读取 decay、octaves、response、resonances、modes、waterfall、waterfallHz、eqBands 和 eqPreview。waterfall 的每行以 time 为时间，以 db 数组对应 waterfallHz。`series(source="measure", name="impulse")` 读取原始 IR。`export(source="impulse")` 导出单声道 float WAV。扫频 IR 含 50 ms 前置，离开进程前导出。
 - 外部频响可用 `auralis_correction({"responsePath":"D:/Room/headphone.csv","targetPath":"D:/Room/target.txt","headphones":true,"bands":8,"maxBoost":3,"eqMaxHz":12000})`。也可不传 responsePath，使用当前响应。文件为 Hz、dB 两列，至少 8 个有效频点，点号作小数点。先对照 eqBefore、eqAfter、eqPreamp 和 eqBands。用户确认后调用 `auralis_dsp({"action":"applyEq"})`，需要时用 undoEq 撤销。应用操作保留总旁路设置。
 
+### 按条件定位
+
+完成整轨分析后，调用 `auralis_diagnose({"query":"2–4 秒 900–1100 Hz > -12 dBFS","ticket":"整轨票据","models":false})`，检查 filters 是否符合输入、是否有 issue 以及 tables 的行数。再以相同参数加 `"table":"events"` 读取 from、to 与证据。可改用「所有鼓点增强位置」「6–7 秒 满幅至少 12 帧」「2.6 至 4 秒 相关系数低于 -0.75」。省略 query 返回概览。自定义频段使用显示格点的峰值估计。精确频带能量请调用 range 和选区分析。
+
+查询是现有结果上的关键词和数值筛选。models 默认允许引用当前曲目已有的本地模型证据，可查看 sources、tags、instruments 和 intents。该调用不会启动模型或改动选区。整曲标签与按时间定位的测量事件应分开解读。
+
+### 已知激励与回环校准
+
+`auralis_measure({"method":"tone","freq":997.25,"channel":1,"harmonics":19,"bandLowHz":20,"bandHighHz":12000})` 在指定频带测量。谐波上限为 2–32，保留全带结果便于对照。双音使用 dual 和第二频率 end。interfacePath、interfaceCurve 指向独立的声卡回环校准，micPath、micCurve 用于麦克风。宽带双通道测量的 loopbackReady 为 true 时，可用 `source="loopback"` 和测量票据导出相对 1 kHz 的校准 CSV。
+
 ### DSP 节点、硬件仪表和 AI
 
 > 读取 DSP 顺序，在当前选区同步分析输入、已启用的每个节点和输出。按同一时刻比较 LUFS、真峰、增益、残差和频谱，列出插件补偿量及是否发生恢复。不要加载插件或更改总旁路。
 
 - `auralis_dsp({"action":"get"})` 返回 activeNodes。`auralis_nodes({"from":3,"duration":18,"fft":8192,"multichannel":true})` 分析当前处理链，最多 600 秒、8 声道。可传 nodes 数组限制输出，节点用 source、output、内置模块名和 effect:0 等编号。只要求部分节点时，如需同时查看输入、输出，请在 nodes 中显式加入 source 和 output。使用源时间坐标扣除已报告的插件延迟，保留主动延迟与滤波相位。
+- 例如，`auralis_nodes({"pairA":"source","pairB":"gain","pairChannel":1,"toneHz":1000,"duration":2})` 比较输入与增益节点。两个节点均需在本次采样范围内。仅在确定有相应单音时填写 toneHz。先查看 pair 的延迟补偿、增益、残差和相干度，再查表。
+- `auralis_dsp({"action":"get"})` 给出 envelopeParams。已授权时用 `{"action":"set","parameters":{"envelopes":{"preamp":[{"time":0,"value":-6},{"time":1,"value":-3}]}}}` 更新一条包络。time 使用源秒数 0–86400，每条最多 256 点。省略的曲线不变，空数组清除单条，非法值会使整次修改失败。
+- 桌面播放时用 `auralis_live({"profile":true,"resetProfile":true})` 开启统计，`auralis_report({"source":"performance"})` 读取摘要及节点表。`auralis_live({"profile":false})` 关闭。线程 CPU、各节点相对音频周期的时间、插件报告延迟和仪表丢块含义不同。
 - `auralis_effect({})` 查看已有槽位。给 index 可分页查参数 id，给 id 和 value 可修改受信任的现有参数。points 为 time 和 value 对象数组，最多 256 点。DSP 参数仅在已授权时通过 `{"action":"set","parameters":{"gain":true,"preamp":-4}}` 修改。不传的键保持不变。
 - `auralis_live({"node":"gain","fft":8192})` 选择启用的节点，或选 tap 0 源、1 处理后、2 输出前。用 report 或 series 的 live 来源查看。停止时显示片段预览，查看 preview 标记。预览不运行外部效果器。需要硬件输入时先由用户授权 capture，结束用 `auralis_transport({"action":"stop"})`。
 - `auralis_extension({"action":"list"})` 列出分析器，选择 allowed 为 true 的项目。`auralis_extension({"action":"run","id":"auralis.dynamics","duration":20,"parameters":{"windowMs":50,"gateDb":-48}})` 后读 extension 的 metrics 和 series。参见 [SDK](../sdk/README.md)。
@@ -184,10 +206,10 @@ args = ["--standalone"]
 | page | detail |
 |---|---|
 | library、player、live | 省略。仪表使用 auralis_live 选择 |
-| offline | heat、mel、long、psd、loudnessTimeline、energy、autocorr、crosscorr、cepstrum、distribution、bands、flux、contour、pitchTrack、chroma、mfcc、similarity、cqt、morlet、psrTimeline |
-| quality | overview、signal、channels、music、events、dynamics、spatial、matrix、extensions |
-| compare | wave、spectrum、heat、null、drift、phase、groupDelay、residual、coherence、masking、gain、peaq、timeline、thirdOctaves |
-| dsp | 内置模块名或 nodes |
+| offline | heat、mel、long、psd、loudnessTimeline、energy、autocorr、crosscorr、cepstrum、distribution、bands、flux、contour、pitchTrack、chroma、mfcc、similarity、cqt、morlet、psrTimeline、multi、stereoCorr、stereoWidth、phaseBins、activity |
+| quality | overview、signal、channels、music、events、dynamics、spatial、matrix、extensions、diagnostics |
+| compare | wave、spectrum、heat、null、drift、phase、groupDelay、residual、coherence、masking、gain、peaq、timeline、thirdOctaves、clockIntervals、maskTimeline、benchmark |
+| dsp | 内置模块名、nodes、performance、envelopes |
 | measurement | db、phase、delay、excessPhase、excessDelay、decay、metrics、octaves、waterfall、resonances、modes、eqPreview、eqBands |
 | ai | terms、similar、separate、notes、voice、speech、tags、queue |
 
@@ -197,13 +219,15 @@ args = ["--standalone"]
 |---|---|
 | track、selection | json、csv、pdf、html、svg |
 | batch、markers | json、csv、pdf、html |
-| measure、compare、nodes、extension | json |
+| measure、compare、nodes、extension、duplicates、performance | json |
+| benchmark | json、csv |
+| loopback | csv |
 | live | json、csv |
 | audio | wav、flac、alac、aac、mp3、opus、vorbis。可加布尔 selection、dsp 和采样率 rate |
 | alignedA、alignedB、residual、impulse | wav |
 | notes、voice、speech | notes 支持 mid、csv。voice 使用 csv。speech 支持 txt、srt、lrc、vtt |
 
-导出使用来源票据，audio 和 live 使用当下的信号，不带票据。一个任务的输出可能是直接返回的文件信息，也可能是待完成的任务。查看 active 并处理两种情况。
+导出使用来源票据，audio、live 和 performance 使用当下的信号或统计，不带票据。一个任务的输出可能是直接返回的文件信息，也可能是待完成的任务。查看 active 并处理两种情况。
 
 ## Python 示例
 
@@ -246,5 +270,7 @@ with Client(standalone=True) as c:
 Run `AuralisMcp.exe --standalone --config codex` or `AuralisMcp.exe --standalone --config json` from the installed directory. Merge the output into your stdio client's configuration. For desktop control omit `--standalone`, start Auralis and enable **Settings → AI control · MCP**. The first call should be `auralis_status`. Standalone uses a private, persistent library with no playback, microphone or external analyzer access.
 
 Use `--tools` for the full input schemas. Start with `auralis_open`, supplying absolute local file paths. Poll `auralis_jobs` by ticket until inactive, then inspect error and cancelled. A completed analysis ticket can be passed to `auralis_report`, `auralis_series` or `auralis_export`. Read the compact report before choosing a table. Follow nextOffset for pagination. Set destinations A and B in separate calls for comparison. Positive delay reads B later. Review reliability, actual clock model and polarity before interpreting a null or the research PEAQ estimate.
+
+Use `auralis_diagnose` after track analysis to filter timed observations and check the returned filters. Use `auralis_benchmark` with the reference ID first to compare versions and clock trends. Use `auralis_duplicates` to list acoustic matches for manual review. Both batch tools return job tickets. Their report sources are benchmark and duplicates.
 
 Desktop permissions are shared by connected clients under the same Windows account. Connecting permits library, metadata, analysis and sample access. Additional grants reset when the application closes. AI clients may transmit data to their model providers. Only use trusted clients and analyzers. The supplied Python client is optional. Its command line defaults to silent standalone operation, and its Client class attaches to the desktop unless standalone=True is supplied.

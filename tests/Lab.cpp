@@ -6,6 +6,37 @@
 using namespace audio;
 
 namespace {
+template<typename T> Map checkTransform(int n) {
+    using C=std::complex<T>;
+    std::vector<T> input(n),output(n);
+    std::vector<C> expected(n/2+1),baseline(n/2+1),spectrum(n/2+1);
+    // Closed-form forward bins include an off-centre impulse, DC, Nyquist,
+    // a signed sine, and a phase-shifted cosine.
+    for(int i=0;i<n;++i)input[i]=T(.05+((i&1)?-.09:.09)+.31*std::sin(tau*13*i/n)+
+        .27*std::cos(tau*79*i/n+.8)+(i==17?.36:0.));
+    for(int k=0;k<=n/2;++k)expected[k]=std::polar(T(.36/n),T(-tau*17*k/n));
+    expected.front()+=T(.05);expected.back()+=T(.09);
+    expected[13]+=C(0,T(-.155));expected[79]+=std::polar(T(.135),T(.8));
+    List rows;
+    double delta=0;
+    for(auto backend:{TransformBackend::Default,TransformBackend::Avtx}) {
+        RealTransform<T> transform(n,backend);
+        transform.forward(input.data(),spectrum.data());
+        const auto original=spectrum;
+        transform.inverse(spectrum.data(),output.data());
+        double peak=0,bin=0;
+        for(int i=0;i<n;++i)peak=std::max(peak,double(std::abs(output[i]-input[i])));
+        for(int i=0;i<=n/2;++i) {
+            bin=std::max(bin,double(std::abs(original[i]/T(n)-expected[i])));
+            if(backend==TransformBackend::Default)baseline[i]=original[i];
+            else delta=std::max(delta,double(std::abs(original[i]-baseline[i]))/n);
+        }
+        const bool ok=spectrum==original && peak<(sizeof(T)==4?1.e-5:1.e-11) && bin<(sizeof(T)==4?1.e-6:1.e-12);
+        rows.append(Map{{"backend",QString::fromLatin1(transform.backendName(backend))},{"pass",ok},
+                        {"peakError",peak},{"binError",bin},{"inputPreserved",spectrum==original}});
+    }
+    return {{"length",n},{"backends",rows},{"delta",delta}};
+}
 Map nodeLatency(const Map &spec, const JobPtr &job) {
     auto meta=Vst::inspect(str(spec,"plugin"),48000);
     if(meta.contains("error"))return meta;
@@ -103,12 +134,54 @@ int runLab(const QStringList &args) {
         Map out;
         try {
             auto a=probeFile(str(spec,"a"));
-            if(verb=="compare") {
+            if(verb=="transforms") {
+                out={{"single",checkTransform<float>(1536)},{"double",checkTransform<double>(32768)}};
+            } else if(verb=="compare") {
                 auto d=compareTracks(a,probeFile(str(spec,"b")),options,job);
                 out=d->results;
                 if(!d->error.isEmpty())out["error"]=d->error;
             } else if(verb=="measure")out=testSignal(a,options,job);
+            else if(verb=="insights") {
+                auto source=analyze(a,options,job);
+                if(!source->valid())out["error"]=source->error;
+                else {
+                    auto path=args.last()+".cache";
+                    source->store(path);
+                    auto d=Analysis::load(path,a,options);
+                    QFile::remove(path);
+                    if(!d){out["error"]="Cache round-trip";continue;}
+                    out=d->summary();
+                    out["multiHeight"]=d->multi.height();
+                    out["hits"]=diagnosticQuery(*d,str(spec,"query"));
+                    List peaks;
+                    for(const auto &probe:spec.value("probes").toList()) {
+                        const double hz=number(probe.toMap(),"hz"),time=number(probe.toMap(),"time");
+                        const int y=qRound((1.-std::log1p(hz/40.)/std::log1p(d->rate/80.))*(d->multi.height()-1));
+                        const int x=std::clamp(int(time/d->end*d->multi.width()),0,d->multi.width()-1);
+                        peaks.append(d->multi.constScanLine(y)[x]*144./255.-144.);
+                    }
+                    out["probeLevels"]=peaks;
+                }
+            }
             else if(verb=="analyze")out=analyze(a,options,job)->stats;
+            else if(verb=="duplicates") {
+                List records;
+                int index=0;
+                for(const auto &v:spec.value("versions").toStringList()) {
+                    auto track=probeFile(v);track["id"]=QString::number(++index);records.append(track);
+                }
+                out=findRecordings(records,options,job);
+            }
+            else if(verb=="benchmark") {
+                List records;
+                int index=0;
+                a["id"]="reference";
+                for(const auto &v:spec.value("versions").toStringList()) {
+                    auto track=probeFile(v);track["id"]=QString::number(++index);records.append(track);
+                }
+                out=benchmarkVersions(a,records,options,job);
+            }
+            else if(verb=="nodes")out=analyzeNodes(a,spec.value("config").toMap(),options,job);
             else if(verb=="nodeLatency")out=nodeLatency(spec,job);
             else if(verb=="kernel")out=benchmarkWaves();
             else if(verb=="recovery")out=recovery(spec);

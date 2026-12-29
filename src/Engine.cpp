@@ -128,9 +128,9 @@ class Feed {
     }
 public:
     Feed(const Map &source,int hz,int channels,double pos,double end,double tempo,double key,bool repeat,int requestedDepth,
-         std::unique_ptr<WarpedStereo> mapping):
+         std::unique_ptr<WarpedStereo> mapping,int prebuffer):
         track(source),rate(hz),ch(channels),start(pos),finish(end),speed(tempo),pitch(key),
-        streaming(isLive(source)),loop(repeat),capacity(std::bit_ceil(uint64_t(std::clamp(hz,16384,262144)))),
+        streaming(isLive(source)),loop(repeat),capacity(std::bit_ceil(uint64_t(std::max(prebuffer,std::clamp(hz,16384,262144))))),
         wordDepth(requestedDepth),warp(std::move(mapping)),thread([this]{
             try {run();} catch(const std::exception &e) {problem=QString::fromUtf8(e.what());}
             complete.store(true,std::memory_order_release);
@@ -145,7 +145,8 @@ public:
     int available() const {
         return int(wr.load(std::memory_order_acquire)-rd.load(std::memory_order_relaxed));
     }
-    bool done() const {return complete.load(std::memory_order_acquire) && available()==0;}
+    bool ending() const {return complete.load(std::memory_order_acquire);}
+    bool done() const {return ending() && available()==0;}
     QString error() const {return complete.load(std::memory_order_acquire)?problem:QString{};}
     Map metadata() const {return hasMeta.load(std::memory_order_acquire)?meta:Map{};}
     qint64 bytesRead() const {return bytes.load();}
@@ -370,6 +371,18 @@ QString Engine::render(Playback &req,int serial,int dspRev,int nextRev) {
     const int startupMs=std::clamp(integer(cfg,"streamBuffer",120),20,800);
     const bool shortLoop=req.loop() && (req.loopB-req.loopA)*hz*ch/speed<=2400000.;
     const int wordDepth=preferWords && !device.floating() && speed==1. && pitch==0. ? device.bits():0;
+    // Gapless is the default. A blend is opt-in, stereo shared PCM only.
+    // Wait for the decoder's actual EOF and a fully buffered overlap.
+    const int fadeFrames=!exclusive && !req.loop() && !req.compare() && ch==2 && !wordDepth && speed==1. &&
+        pitch==0. && hz<=192000 && isFile(req.track)?qRound(hz*bounded(cfg,"crossfade",0.,0.,8.)):0;
+    int overlap=0,blended=0;
+    // If the user changes the queue during an overlap, leave the old
+    // incoming track smoothly before starting a different transition.
+    const int releaseFrames=fadeFrames?std::max(1,hz/80):0;
+    Samples releaseAudio(releaseFrames*ch);
+    int releaseCount=0,releasePos=0;
+    float releaseMix=0.f,releaseGain=1.f;
+    auto smooth=[](double t){return float(t*t*(3.-2.*t));};
     auto makeFeed=[&](const Map &t,double begin,double end,bool repeat=false,bool second=false) {
         auto source=t;
         setDsdOptions(source,cfg);
@@ -383,7 +396,7 @@ QString Engine::render(Playback &req,int serial,int dspRev,int nextRev) {
                 warp=std::make_unique<WarpedStereo>(TimeMap(req.alignment),hz,begin);
             }
         }
-        return std::make_unique<Feed>(source,hz,ch,begin,end,speed,pitch,repeat,wordDepth,std::move(warp));
+        return std::make_unique<Feed>(source,hz,ch,begin,end,speed,pitch,repeat,wordDepth,std::move(warp),fadeFrames?fadeFrames+8192:0);
     };
     const bool fromStart=shortLoop && std::abs(req.position-req.loopA)<.5/hz;
     auto a=makeFeed(req.track,req.position,req.loop()?req.loopB:0.,fromStart);
@@ -391,6 +404,7 @@ QString Engine::render(Playback &req,int serial,int dspRev,int nextRev) {
     if(req.compare()) b=makeFeed(req.b,req.position,req.loop()?req.loopB:0.,fromStart,true);
     auto prepareNext=[&](){
         upcoming.reset(); nextB.reset();
+        overlap=blended=0;
         if(req.loop()) {
             if(a->repeats())return;
             upcoming=makeFeed(req.track,req.loopA,req.loopB,shortLoop);
@@ -404,6 +418,8 @@ QString Engine::render(Playback &req,int serial,int dspRev,int nextRev) {
     };
     prepareNext();
     Processor dsp(req.dsp,hz,ch,limit);
+    PerfProbe probe(performance,serial,hz,ch,false);
+    DeviceClock drift;
     if(!dsp.initialError().isEmpty() && !dsp.initialError().startsWith("Effect|")) return dsp.initialError();
     Samples raw(limit*ch),alt(limit*ch),wet(limit*ch),post(limit*ch),tapped(limit*ch);
     std::vector<int32_t> words(wordDepth?limit*ch:0);
@@ -421,12 +437,13 @@ QString Engine::render(Playback &req,int serial,int dspRev,int nextRev) {
     Map details=deviceInfo(device);
     details.insert(device.status());
     details["waiting"]=true; details["position"]=position;
+    details["crossfadeSeconds"]=double(fadeFrames)/hz;
     details["speed"]=speed;details["pitch"]=pitch;details["compare"]=req.compare();
     details["processingChannels"]=ch;details["direct"]=false;details["pluginLatency"]=dsp.latency();
     emit state(serial,details);
     while(alive(serial)) {
         if(paused) {
-            if(!suspended) { device.stop(false); suspended=true; }
+            if(!suspended) { device.stop(false); suspended=true;probe.reset();drift.reset(); }
             if(snapshotPending.exchange(false)) {
                 QString key;
                 {std::lock_guard guard(control);key=snapshotKey;}
@@ -445,14 +462,25 @@ QString Engine::render(Playback &req,int serial,int dspRev,int nextRev) {
             dsp.request(req.dsp);
         }
         if(nextChange!=nextRev && !req.loop()) {
+            const auto priorId=str(req.next,"id");
+            const float priorGain=float(req.nextGain);
             {std::lock_guard guard(control);req.next=pending.next;req.nextGain=pending.nextGain;nextRev=nextChange;}
-            prepareNext();
+            if(!upcoming || str(req.next,"id")!=priorId || priorId.isEmpty()) {
+                if(overlap && blended && upcoming) {
+                    releaseCount=std::min({releaseFrames,overlap-blended,upcoming->available()});
+                    releasePos=0;releaseGain=priorGain;releaseMix=smooth(double(blended)/overlap);
+                    if(releaseCount)upcoming->consume(releaseAudio.data(),releaseCount);
+                }
+                prepareNext();
+            }
         }
         int padding=device.pending();
         if(padding<0) return device.error();
         if(publish.elapsed()>=45) {
             publish.restart();
             details.insert(device.status());
+            drift.sample(details,hz);
+            details["paddingFrames"]=padding;
             if(kbpsClock.elapsed()>=800) {
                 kbps=std::max(0.,(a->bytesRead()-lastBytes)*8./kbpsClock.elapsed());
                 lastBytes=a->bytesRead(); kbpsClock.restart();
@@ -463,6 +491,7 @@ QString Engine::render(Playback &req,int serial,int dspRev,int nextRev) {
             if(req.loop() && a->repeats() && heard<req.loopA)
                 heard+=std::ceil((req.loopA-heard)/(req.loopB-req.loopA))*(req.loopB-req.loopA);
             details["position"]=std::max(0.,heard);
+            details["blendProgress"]=overlap?double(blended)/overlap:0.;
             details["gainDb"]=db(req.gain);details["levelDb"]=db(level);
             details["dspActive"]=!dsp.transparent();details["wordSource"]=a->hasWords();
             details["direct"]=direct;
@@ -484,8 +513,9 @@ QString Engine::render(Playback &req,int serial,int dspRev,int nextRev) {
                 a=std::move(upcoming); b=std::move(nextB);
                 if(req.loop()) { position=req.loopA; prepareNext(); }
                 else {
-                    req.track=req.next; req.next.clear(); req.gain=req.nextGain; position=0.; ++epoch;
-                    emit advanced(serial,str(req.track,"id"));
+                    req.track=req.next; req.next.clear(); req.gain=req.nextGain; position=double(blended)/hz; ++epoch;
+                    overlap=blended=0;
+                    emit advanced(serial,str(req.track,"id"),std::max(0.,position-double(padding+dsp.latency())/hz));
                 }
                 hasSound=false;direct=false;
                 continue;
@@ -507,6 +537,15 @@ QString Engine::render(Playback &req,int serial,int dspRev,int nextRev) {
             if(started && padding>=cap) device.wait(15); else QThread::msleep(2);
             continue;
         }
+        if(releasePos<releaseCount)n=std::min(n,releaseCount-releasePos);
+        else if(fadeFrames && !overlap && tail<0 && upcoming && a->ending() && isFile(req.track) && isFile(req.next) &&
+           !integer(req.track,"dsdRate") && !integer(req.next,"dsdRate") && str(req.track,"id")!=str(req.next,"id")) {
+            int target=qRound(std::min({double(fadeFrames),number(req.track,"duration")*hz/3.,number(req.next,"duration")*hz/3.}));
+            const int remaining=a->available();
+            if(remaining>target)n=std::min(n,remaining-target);
+            else if(remaining>=hz/10 && upcoming->available()>=remaining && upcoming->error().isEmpty())overlap=remaining;
+        }
+        probe.begin(n,padding);
         const bool integerInput=tail<0 && a->hasWords();
         if(tail>=0) std::fill_n(raw.data(),n*ch,0.f);
         else if(integerInput) {
@@ -517,9 +556,34 @@ QString Engine::render(Playback &req,int serial,int dspRev,int nextRev) {
         if(b && tail<0)audition.render(raw.data(),alt.data(),n,ch,mode.load(),float(req.gain),float(req.gainB));
         const bool clearBefore=dsp.transparent();
         std::copy_n(raw.data(),n*ch,wet.data());
-        if(!b && req.gain!=1.) for(int i=0;i<n*ch;++i) wet[i]*=float(req.gain);
+        if(releasePos<releaseCount && tail<0) {
+            for(int i=0;i<n;++i) {
+                const float mix=releaseMix*(1.f-smooth(double(releasePos+i+1)/releaseCount));
+                for(int c=0;c<ch;++c) {
+                    const int k=i*ch+c;
+                    const float prior=releaseAudio[releasePos*ch+k];
+                    wet[k]=std::lerp(raw[k]*float(req.gain),prior*releaseGain,mix);
+                    raw[k]=std::lerp(raw[k],prior,mix);
+                }
+            }
+            releasePos+=n;
+        } else if(overlap && upcoming && tail<0) {
+            upcoming->consume(alt.data(),n);
+            for(int i=0;i<n;++i) {
+                const auto t=double(blended+i+1)/overlap;
+                // Constant-sum smoothstep avoids an extra boost between
+                // correlated, already mastered sources.
+                const float mix=smooth(t);
+                for(int c=0;c<ch;++c) {
+                    const auto k=i*ch+c;
+                    wet[k]=(1.f-mix)*raw[k]*float(req.gain)+mix*alt[k]*float(req.nextGain);
+                    raw[k]=std::lerp(raw[k],alt[k],mix);
+                }
+            }
+            blended+=n;
+        } else if(!b && req.gain!=1.) for(int i=0;i<n*ch;++i) wet[i]*=float(req.gain);
         MeterTap tap(meterNode.load(std::memory_order_relaxed),tapped.data());
-        if(auto problem=dsp.process(wet.data(),n,tail<0?position:-1.,speed,tap.wanted>=0?&tap:nullptr);!problem.isEmpty())emit dspFailed(serial,problem);
+        if(auto problem=dsp.process(wet.data(),n,tail<0?position:-1.,speed,probe.tap(wet.data(),tap));!problem.isEmpty())emit dspFailed(serial,problem);
         const float target=volume.load();
         direct=integerInput && clearBefore && dsp.transparent() && req.gain==1. && target==1.f && level==1.f;
         const float ramp=1.f/std::max(1,hz/200);
@@ -533,6 +597,7 @@ QString Engine::render(Playback &req,int serial,int dspRev,int nextRev) {
             if(!device.writeWords(words.data(),n)) return device.error();
         } else if(!device.write(post.data(),n,ch,flag(cfg,"dither",true))) return device.error();
         bus.push(raw.data(),tap.found>=0?tapped.data():wet.data(),post.data(),ch,n,hz,epoch,tap.found);
+        probe.finish(post.data());
         if(tail>=0)tail-=n;else position+=double(n)*speed/hz;
         hasSound=true;waiting=false;
         if(a->repeats() && position>=req.loopB)position=req.loopA+std::fmod(position-req.loopA,req.loopB-req.loopA);
@@ -551,33 +616,43 @@ QString Engine::capture(Playback &req,int serial,int dspRev) {
     if(!in.open(str(req.track,"device"),0,2,false,integer(req.settings,"buffer",50),true,loopback,0,
         integer(req.settings,"asioIn"),integer(req.settings,"asioFrames"))) return in.error();
     Processor dsp(req.dsp,in.rate(),2,in.capacity());
+    PerfProbe probe(performance,serial,in.rate(),2,true);
+    DeviceClock drift;
     if(!dsp.initialError().isEmpty() && !dsp.initialError().startsWith("Effect|")) return dsp.initialError();
     Samples samples,wet,tapped;
+    for(auto *data:{&samples,&wet,&tapped})data->reserve(in.capacity()*2);
     if(!in.start()) return in.error();
     auto details=deviceInfo(in); details["capture"]=true;
     details.insert(in.status());
     emit state(serial,details);
     QElapsedTimer publish; publish.start();
     qint64 total=0;
+    int discontinuities=0;
     while(alive(serial)) {
-        int n=in.capture(samples);
+        bool gap=false;
+        int n=in.capture(samples,&gap);
+        if(gap && total>0)++discontinuities;
         if(n<0) return in.error();
         if(!n) { in.wait(20); continue; }
-        if(paused) continue;
+        if(paused) {probe.reset();drift.reset();continue;}
         if(dspChange!=dspRev) {
             {std::lock_guard guard(control);req.dsp=pending.dsp;dspRev=dspChange;}
             dsp.request(req.dsp);
         }
+        probe.begin(n,0);
         wet=samples;
         const int node=meterNode.load(std::memory_order_relaxed);
         if(node>=0)tapped.resize(2*n);
         MeterTap tap(node,tapped.data());
-        if(auto problem=dsp.process(wet.data(),n,-1.,1.,node>=0?&tap:nullptr);!problem.isEmpty())emit dspFailed(serial,problem);
+        if(auto problem=dsp.process(wet.data(),n,-1.,1.,probe.tap(wet.data(),tap));!problem.isEmpty())emit dspFailed(serial,problem);
         bus.push(samples.data(),tap.found>=0?tapped.data():wet.data(),wet.data(),2,n,in.rate(),serial,tap.found);
+        probe.finish(wet.data());
         total+=n;
         if(publish.elapsed()>75) {
             publish.restart();
             details.insert(in.status());
+            drift.sample(details,in.rate());
+            details["discontinuities"]=discontinuities;
             details["pluginLatency"]=dsp.latency();
             details["effectStatus"]=dsp.effectsStatus();
             details["position"]=double(total)/in.rate();details["reduction"]=dsp.reduction();

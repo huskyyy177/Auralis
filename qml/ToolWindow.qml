@@ -65,14 +65,20 @@ ApplicationWindow {
     }
     function resetLayout(){App.setLayout(page,{});restoreLayout()}
     function toggleRail(){rightOpen=!rightOpen;saveLayout()}
+    function showPair(){if(page===5 && bodyLoader.item)bodyLoader.item.batch=false}
+    function compareVersions(ids){if(page===5 && bodyLoader.item)bodyLoader.item.openBenchmark(ids)}
     /*@full*/
     function showPanel(name) {
         const panel=bodyLoader.item
         if(!panel)return
-        if(page===5)panel.mode=["wave","spectrum","heat","null","drift","phase","groupDelay","residual","coherence","masking","gain","peaq","timeline","thirdOctaves"].indexOf(name)
+        if(page===5 && name==="benchmark"){panel.openBenchmark([]);return}
+        if(page===5)panel.batch=false
+        if(page===5)panel.mode=["wave","spectrum","heat","null","drift","phase","groupDelay","residual","coherence","masking","gain","peaq","timeline","thirdOctaves","clockIntervals","maskTimeline"].indexOf(name)
         if(page===6) {
             panel.studying=name==="nodes"
-            if(!panel.studying)panel.selectModule(name)
+            panel.profiling=name==="performance"
+            panel.automating=name==="envelopes"
+            if(!panel.studying && !panel.profiling && !panel.automating)panel.selectModule(name)
         }
         if(page===7)panel.showPanel(name)
     }

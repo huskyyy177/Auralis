@@ -1,4 +1,4 @@
-# Auralis 1.2.0 · Third-party components / 第三方组件
+# Auralis 1.3.0 · Third-party components / 第三方组件
 
 本页记录本地 Windows x64 构建直接使用的组件及来源。随附文本保留各项目的版权与许可声明。应用包含 GPL 类依赖，公开分发前需确定整个应用的许可、对应源代码、再链接材料及各上游项目的分发要求。当前目录用于本机运行和开发，未附商业授权、代码签名或面向公众分发的合规结论。
 
@@ -45,7 +45,7 @@ The FFmpeg build uses shared libraries with version 3 features, libsoxr, libmp3l
 
 ## Local inference runtimes
 
-The full edition includes the following inference components. Auralis Lite excludes inference, all bundled model weights, MCP and GstPEAQ. The [Lite guide](https://github.com/huskyyy177/Auralis/blob/v1.2.0/docs/Lite.md) documents its audio-only FFmpeg build, separate WebP decoder and component sources.
+The full edition includes the following inference components. Auralis Lite excludes inference, all bundled model weights, MCP and GstPEAQ. The [Lite guide](https://github.com/huskyyy177/Auralis/blob/main/docs/Lite.md) documents its audio-only FFmpeg build, separate WebP decoder and component sources.
 
 | Component | Integration and notices | Upstream |
 | --- | --- | --- |

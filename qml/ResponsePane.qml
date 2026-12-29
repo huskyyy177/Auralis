@@ -6,7 +6,7 @@ ColumnLayout {
     readonly property var readings:App.measurement
     readonly property bool room:readings.type===2 || readings.type===4 || readings.type===6
     readonly property bool imported:readings.type===5
-    readonly property bool calibrated:!!readings.micCalibration
+    readonly property bool calibrated:!!readings.micCalibration || !!readings.interfaceCalibration
     readonly property bool tight:width<450
     readonly property var choices:{
         let list=[["db",Ui.t("幅频响应","Magnitude")]]
@@ -103,7 +103,7 @@ ColumnLayout {
     Txt {
         visible:pane.mode==="db" && pane.calibrated
         Layout.fillWidth:true;Layout.leftMargin:7;Layout.rightMargin:7;size:11
-        color:Ui.amber;text:Ui.t("橙色为原始频响，仅校准幅度","Amber shows raw response. Magnitude calibration only.")+"  ·  "+(pane.readings.micCalibration?.name??"")
+        color:Ui.amber;text:Ui.t("橙色为原始频响，仅校准幅度","Amber shows raw response. Magnitude calibration only.")+"  ·  "+[pane.readings.micCalibration?.name,pane.readings.interfaceCalibration?.name].filter(Boolean).join(" + ")
     }
     DecayWaterfall {
         Layout.fillWidth:true;Layout.fillHeight:true;visible:pane.mode==="waterfall"

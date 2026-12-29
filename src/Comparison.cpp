@@ -108,7 +108,7 @@ double lufs(const Clip &c) {
 static DiffPtr calculate(const Map &a,const Map &b,const Map &opt,const JobPtr &job) {
     auto d=std::make_shared<Difference>();
     if(a.isEmpty() || b.isEmpty() || isLive(a) || isLive(b)) { d->error="Two seekable tracks required";return d; }
-    int hz=std::min(192000,std::max(safeRate(a),safeRate(b)));
+    int hz=std::clamp(integer(opt,"referenceRate",std::max(safeRate(a),safeRate(b))),8000,192000);
     const bool match=flag(opt,"match",true);
     auto cancelled=[job](){return job->stop();};
     auto alignment=estimateAlignment(a,b,opt,hz,job);
@@ -155,9 +155,12 @@ static DiffPtr calculate(const Map &a,const Map &b,const Map &opt,const JobPtr &
     Samples window(n);
     Bins A(n/2+1),B(n/2+1),D(n/2+1);
     const auto calibration=bounded(opt,"fullScaleSpl",92.,60.,120.);
-    MaskingAnalysis hearing(hz,n,hop,calibration);
+    MaskingAnalysis hearing(hz,n,hop,calibration,begin,stop-begin);
 #ifndef AURALIS_LITE
-    PerceptualGrade grade(str(opt,"peaq","basic"),hz,calibration,stop-begin);
+    const auto mode=str(opt,"peaq","basic");
+    PerceptualGrade grade(mode=="both"?"basic":mode,hz,calibration,stop-begin);
+    std::unique_ptr<PerceptualGrade> advanced;
+    if(mode=="both")advanced=std::make_unique<PerceptualGrade>("advanced",hz,calibration,stop-begin);
 #endif
     double xx=0,yy=0,xy=0,dd=0,peak=0,maxA=0,maxB=0;
     int blocks=0;
@@ -180,7 +183,7 @@ static DiffPtr calculate(const Map &a,const Map &b,const Map &opt,const JobPtr &
         const int got=ask && !eof?pair.read(ax,by,delta,ask):0;
         if(got<ask)eof=true;
 #ifndef AURALIS_LITE
-        if(got>0)grade.add(ax,by,got);
+        if(got>0){grade.add(ax,by,got);if(advanced)advanced->add(ax,by,got);}
 #endif
         for(int i=0;i<got;++i) {
             const auto frame=first+frames+i;
@@ -244,7 +247,7 @@ static DiffPtr calculate(const Map &a,const Map &b,const Map &opt,const JobPtr &
         {"response",transferCurve(va,vb,vd,cross,hz,n,effective)},{"fftSize",n},{"spectralBlocks",blocks},{"waveStride",stride},
         {"intervals",intervals},{"intervalFrames",period},{"spectralHop",hop},{"spectralWindow","Hann"},
         {"binHz",double(hz)/n},{"noiseBandwidthHz",fft.noiseBandwidth*hz/n},
-        {"perception",hearing.result()},
+        {"perception",hearing.result()},{"maskTimeline",hearing.timeline()},
 #ifndef AURALIS_LITE
         {"peaq",grade.finish()},
 #endif
@@ -253,6 +256,9 @@ static DiffPtr calculate(const Map &a,const Map &b,const Map &opt,const JobPtr &
         {"peakA",db(maxA)},{"peakB",db(maxB)},{"residualPeak",db(peak)},{"residual",db(std::sqrt(dd/(2.*frames)))},
         {"residualPeakLinear",peak},{"residualRmsLinear",std::sqrt(dd/(2.*frames))},{"comparedFrames",frames},
         {"correlation",xx*yy>0?std::clamp(xy/std::sqrt(xx*yy),-1.,1.):0.},{"nullDepth",xx>0?-db(std::sqrt(dd/xx)):0.}};
+#ifndef AURALIS_LITE
+    if(advanced)d->results["peaqAdvanced"]=advanced->finish();
+#endif
     if(peakChannel) {
         d->results["residualPeakFrame"]=atPeak;d->results["residualPeakTime"]=double(atPeak)/hz;
         d->results["residualPeakChannel"]=peakChannel;

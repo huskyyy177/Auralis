@@ -16,13 +16,26 @@ Item {
     readonly property real maxHz:Math.min(96000,.49*(work.rate))
     property string key:App.layouts["6"]?.module||"eq"
     property string presetName:""
+    property bool automating:false
     property bool studying:false
+    property bool profiling:false
     property int dragging:-1
     property int destination:-1
     readonly property int selected:order.indexOf(key)
     Component {id:vstComponent;EffectPane {}}
     function selectModule(name) {key=name;work.host.saveLayout({module:key})}
     function set(key,x) {App.changeDsp(key,x)}
+    function snapshots(anchor) {
+        const w=Ui.shell
+        const options=[]
+        for(const letter of ["A","B"]) {
+            const saved=App.dspSnapshots.includes(letter)
+            if(letter==="B")options.push({})
+            options.push(w.act((saved?Ui.t("覆盖快照 ","Replace snapshot "):Ui.t("存为快照 ","Capture snapshot "))+letter,"camera",()=>App.preset("store",letter)))
+            options.push(w.act(Ui.t("切换到快照 ","Recall snapshot ")+letter,"layers",()=>{App.preset("recall",letter);work.presetName=""},"",saved))
+        }
+        w.popup(anchor,options)
+    }
     function moveTo(i,j) {
         if(i===j || i<0 || j<0 || i>=order.length || j>=order.length)return
         let a=Ui.copy(order)
@@ -62,18 +75,23 @@ Item {
                     tip:Ui.t("切换整体旁路  ·  Ctrl+B","Toggle bypass  ·  Ctrl+B")
                     onClicked:work.set("bypass",!work.cfg.bypass)
                 }
-                Txt {text:Ui.t("已启用 ","Enabled ")+work.order.filter(k=>work.cfg[k]).length+" / "+work.order.length;visible:!work.narrow;size:11;color:Ui.muted;Layout.leftMargin:6}
+                Txt {text:Ui.t("已启用 ","Enabled ")+work.order.filter(k=>work.cfg[k]).length+" / "+work.order.length;visible:work.width>1030;size:11;color:Ui.muted;Layout.leftMargin:6}
                 Item {Layout.fillWidth:true}
-                Btn {glyph:"activity";active:work.studying;text:work.tight?"":Ui.t("节点分析","Nodes");tip:Ui.t("同步分析处理链的各级信号","Analyze synchronized DSP stages");onClicked:work.studying=!work.studying}
-                Btn {glyph:"layers";text:work.presetName||Ui.t("预设","Presets");Layout.maximumWidth:158;onClicked:work.presetMenu(this)}
+                Btn {glyph:"camera";text:work.tight?"":"A/B";tip:Ui.t("处理链快照 · 仅本次运行","DSP snapshots · current session");onClicked:work.snapshots(this)}
+                Btn {glyph:"chart-spline";active:work.automating;text:work.width<945?"":Ui.t("自动化","Automation");tip:Ui.t("内置参数自动化","Built-in parameter automation");onClicked:{work.studying=false;work.profiling=false;work.automating=!work.automating}}
+                Btn {glyph:"gauge";active:work.profiling;text:work.width<900?"":Ui.t("实时性能","Performance");tip:Ui.t("实时性能与缓冲统计","Live performance & buffers");onClicked:{work.automating=false;work.studying=false;work.profiling=!work.profiling}}
+                Btn {glyph:"activity";active:work.studying;text:work.tight?"":Ui.t("节点分析","Nodes");tip:Ui.t("同步分析处理链的各级信号","Analyze synchronized DSP stages");onClicked:{work.automating=false;work.profiling=false;work.studying=!work.studying}}
+                Btn {glyph:"layers";text:work.presetName||Ui.t("预设","Presets");Layout.maximumWidth:work.tight?84:135;onClicked:work.presetMenu(this)}
                 Btn {glyph:"save";text:work.tight?"":Ui.t("另存预设","Save preset");tip:Ui.t("保存预设…","Save preset…");onClicked:Ui.shell.openDialog("preset")}
                 Btn {glyph:"rotate-ccw";flat:true;tip:Ui.t("恢复默认处理链","Reset DSP");onClicked:{App.resetDsp();work.presetName=""}}
                 Btn {glyph:"file-down";text:work.narrow?"":Ui.t("导出音频","Render");tip:Ui.t("导出音频","Render audio");onClicked:Ui.shell.openDialog("render")}
             }
         }
+        Loader {active:work.automating;visible:active;Layout.fillWidth:true;Layout.fillHeight:true;sourceComponent:Component {EnvelopePane {initial:work.key}}}
         Loader {active:work.studying;visible:active;Layout.fillWidth:true;Layout.fillHeight:true;sourceComponent:Component {NodesPane {}}}
+        Loader {active:work.profiling;visible:active;Layout.fillWidth:true;Layout.fillHeight:true;source:"PerformancePane.qml"}
         RowLayout {
-            visible:!work.studying
+            visible:!work.studying && !work.profiling && !work.automating
             Layout.fillWidth:true;Layout.fillHeight:true;spacing:6
             Box {
                 id:rack
@@ -279,7 +297,7 @@ Item {
         property bool logarithmic:false
         property real v:work.cfg[propertyKey]||0
         Layout.fillWidth:true;spacing:8
-        Txt {Layout.preferredWidth:work.narrow?78:112;text:pr.label;size:12}
+        Txt {Layout.preferredWidth:work.narrow?78:112;text:pr.label+(work.cfg.envelopes?.[pr.propertyKey]?.length?"  •":"");color:work.cfg.envelopes?.[pr.propertyKey]?.length?Ui.accent:Ui.text;size:12}
         Slide {
             Layout.fillWidth:true;Layout.preferredWidth:90
             from:pr.logarithmic?Math.log(pr.lo):pr.lo;to:pr.logarithmic?Math.log(pr.hi):pr.hi
@@ -296,6 +314,12 @@ Item {
         id:other
         ScrollColumn {
             inset:15;spacing:13
+            Btn {
+                visible:App.envelopeParams.some(p=>p.module===work.key && !!work.cfg.envelopes?.[p.key]?.length)
+                Layout.fillWidth:true;glyph:"chart-spline";active:true
+                text:Ui.t("带圆点的参数由时间曲线控制 · 编辑","Dotted values follow automation · Edit")
+                onClicked:work.automating=true
+            }
             Param {visible:work.key==="gain";label:Ui.t("前级增益","Gain");propertyKey:"preamp"}
             FormLine {
                 visible:work.key==="filter";label:Ui.t("滤波器类型","Filter type")

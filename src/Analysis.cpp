@@ -1,5 +1,6 @@
 #include "Analysis.h"
 #include "Spatial.h"
+#include "Resolution.h"
 #include <numeric>
 #include <bit>
 namespace audio {
@@ -263,7 +264,10 @@ Report analyze(const Map &track,const Map &settings,const JobPtr &job) {
     double minPsr=1.e6,maxPsr=-180.,minPsrTime=0;
     int psrCount=0;
     Spectrogram spec(d,expected);
+    ResolutionBank resolution(d,expected,mode,!mono);
+    double chunkL=0.,chunkR=0.,chunkLR=0.;
     qint64 count=0,clipCount=0,clipStart=-1,clipLongest=0,firstSound=-1,lastSound=-1,silentStart=-1;
+    qint64 peakAt=0;
     double peak=0,sum2=0,lmax=0,rmax=0,l2=0,r2=0,lr=0,dcL=0,dcR=0,blockEnergy=0,blockPeak=0;
     double highestM=-180.,highestS=-180.;
     int chunk=(d.rate+5)/10,chunkFrames=0;
@@ -305,13 +309,21 @@ Report analyze(const Map &track,const Map &settings,const JobPtr &job) {
         if(chBlocks%substep==0) {
             d.psr.push_back(float(ratio));d.rms.push_back(db(r)); d.peak.push_back(db(blockPeak)); d.moment.push_back(float(m)); d.shortTerm.push_back(float(s));
             d.pitch.push_back(float(pitchOf(partial.data(),int(partial.size()),d.rate)));
+            if(!mono) {
+                d.stereoCorr.push_back(float(chunkL*chunkR>1.e-24?std::clamp(chunkLR/std::sqrt(chunkL*chunkR),-1.,1.):0.));
+                const auto mid=std::sqrt(std::max(0.,chunkL+chunkR+2*chunkLR));
+                const auto side=std::sqrt(std::max(0.,chunkL+chunkR-2*chunkLR));
+                d.stereoWidth.push_back(float(200.*std::atan2(side,mid)/pi));
+            }
         }
+        chunkL=chunkR=chunkLR=0.;
         partial.clear(); chunkFrames=0;blockPeak=blockEnergy=0;++chBlocks;
         chunk=int(((qint64(chBlocks)+1)*d.rate+5)/10-(qint64(chBlocks)*d.rate+5)/10);
     };
     while(remain>0 && !job->checkpoint()) {
         int got=source.read(pcm.data(),int(std::min<qint64>({8192,remain,chunk-chunkFrames})));
         if(got<=0) break;
+        resolution.feed(pcm.data(),got,channels);
         if(spatial)spatial->feed(pcm.data(),got);
         for(int i=0;i<got;++i) {
             auto *p=pcm.data()+i*channels;
@@ -334,13 +346,14 @@ Report analyze(const Map &track,const Map &settings,const JobPtr &job) {
             }
             d.wave.back().add(l,r);
             lmax=std::max(lmax,std::abs(double(l)));rmax=std::max(rmax,std::abs(double(r)));
+            chunkL+=double(l)*l;chunkR+=double(r)*r;chunkLR+=double(l)*r;
             dcL+=l;dcR+=r;l2+=double(l)*l;r2+=double(r)*r;lr+=double(l)*r;
             bool clipped=false,audible=false;
             for(int c=0;c<measured;c++) {
                 double v=mode?chosen:p[c],x=std::abs(v);
                 dr[c].add(v,x);
                 channelSquares[c]+=v*v; channelSums[c]+=v; channelMax[c]=std::max(channelMax[c],x);
-                peak=std::max(peak,x);blockPeak=std::max(blockPeak,x);
+                if(x>peak){peak=x;peakAt=count;}blockPeak=std::max(blockPeak,x);
                 sum2+=v*v;blockEnergy+=v*v;
                 if(x>=clipLimit) { ++clipCount;++channelClips[c];clipped=true; }
                 audible|=x>=sil;
@@ -380,7 +393,8 @@ Report analyze(const Map &track,const Map &settings,const JobPtr &job) {
     meter.drainTruePeak();
     auto &s=d.stats;
     s={{"rate",d.rate},{"channels",measured},{"frames",count},{"length",double(count)/d.rate},{"begin",d.begin},{"end",d.end},
-       {"lufs",integrated},{"maxShort",highestS},{"maxMoment",highestM},{"truePeak",meter.truePeak()},
+       {"lufs",integrated},{"maxShort",highestS},{"maxMoment",highestM},{"truePeak",meter.truePeak()},{"peakTime",d.begin+double(peakAt)/d.rate},
+       {"truePeakFrom",d.begin+meter.peakFrom()},{"truePeakTo",d.begin+meter.peakTo()},
        {"peak",db(peak)},{"peakL",db(lmax)},{"peakR",db(rmax)},{"rms",db(rms)},{"rmsL",db(rmsL)},{"rmsR",db(rmsR)},
        {"mid",db(std::sqrt(mid))},{"side",db(std::sqrt(side))},{"width",200.*std::atan2(std::sqrt(side),std::sqrt(mid))/pi},
        {"crest",peak>0?db(peak)-db(rms):-180.},{"noiseFloor",percentile(activeRms,.05)},{"balance",db(rmsR)-db(rmsL)},
@@ -438,12 +452,13 @@ Report analyze(const Map &track,const Map &settings,const JobPtr &job) {
         for(int k=-half;k<=half;++k) d.crosscorr.push_back(float(a[(k+n*2)%(n*2)]/std::max(scale,1e-20)));
     }
     job->percent=97;
-    spec.finalize();d.pyramid();
+    spec.finalize();d.pyramid();resolution.finish();
     s["dualMono"]=!mono && corr>.99995 && std::abs(db(rmsR)-db(rmsL))<.1;
     s["phaseWarning"]=corr<-.6;s["compressed"]=number(s,"crest")<7 && number(s,"lufs")>-14;
     s["dcWarning"]=std::max(std::abs(dcL/count),std::abs(dcR/count))>.001;
     s["imbalance"]=std::abs(number(s,"balance"))>3.;
     if(integrated>-175.)s["plr"]=meter.truePeak()-integrated;
+    diagnose(d);
     job->percent=100;
     return out;
 }
@@ -479,6 +494,8 @@ void Analysis::pyramid() {
 Map Analysis::summary() const {
     return {{"title",track.value("title")},{"path",track.value("path")},{"format",track.value("format")},{"bits",track.value("bits")},
      {"track",track},{"options",options},{"metrics",stats},{"spatialAnalysis",spatial},{"silence",silence},{"clipping",clips},{"beats",beats},
+     {"diagnostics",diagnostics},{"phaseBins",arrayValues(phaseBins)},{"stereoCorr",arrayValues(stereoCorr)},{"stereoWidth",arrayValues(stereoWidth)},
+     {"bass",arrayValues(bass)},{"midrange",arrayValues(midrange)},{"treble",arrayValues(treble)},{"flatnessHistory",arrayValues(flatnessHistory)},
      {"chords",chords},{"sections",sections},{"onsets",onsets},{"rms",arrayValues(rms)},{"psr",arrayValues(psr)},{"pitch",arrayValues(pitch)}};
 }
 }

@@ -1,5 +1,8 @@
 #include "Studio.h"
 #include <QClipboard>
+#include <QQuickTextDocument>
+#include <QTextCursor>
+#include <QTextDocument>
 #include <QGuiApplication>
 #include <QImageReader>
 #include <fileref.h>
@@ -118,13 +121,68 @@ void Studio::copyText(const QString &text) {
     QGuiApplication::clipboard()->setText(text);
     emit message(trText("已复制","Copied"));
 }
+QString Studio::lyricDraft() const {
+    if(blind() || !isFile(m_current))return {};
+    const auto offset=number(m_current,"lyricOffset");
+    const auto stamp=[offset](double seconds,bool word=false){
+        auto ms=std::max<qint64>(0,qRound64((seconds-offset)*1000.));
+        return QString(word?"<%1:%2.%3>":"[%1:%2.%3]").arg(ms/60000,2,10,QChar('0'))
+            .arg(ms/1000%60,2,10,QChar('0')).arg(ms%1000,3,10,QChar('0'));
+    };
+    QStringList lines;
+    for(int i=0;i<m_lyrics.size();++i) {
+        const auto row=m_lyrics.at(i).toMap();
+        const auto at=number(row,"time",-1.);
+        const auto prefix=at>=0.?stamp(at):QString{};
+        QString text;
+        for(const auto &item:row.value("words").toList()) {
+            const auto part=item.toMap();
+            text+=stamp(number(part,"time"),true)+str(part,"text");
+        }
+        const auto end=number(row,"end",-1.);
+        if(text.isEmpty())text=str(row,"text");
+        else if(end>at)text+=stamp(end,true);
+        const auto translation=str(row,"translation");
+        if(!translation.isEmpty())text+="\n"+translation;
+        for(const auto &line:text.split('\n',Qt::SkipEmptyParts))lines.append(prefix+line);
+        const double next=i+1<m_lyrics.size()?number(m_lyrics.at(i+1).toMap(),"time"):-1.;
+        if(end>at && (next<0 || next>end+.001))lines.append(stamp(end));
+    }
+    return lines.join('\n');
+}
+bool Studio::replaceLyricsText(QObject *document,int from,int to,const QString &text) {
+    auto *surface=qobject_cast<QQuickTextDocument *>(document);
+    auto *body=surface?surface->textDocument():nullptr;
+    if(!body || from<0 || to<from || to>=body->characterCount())return false;
+    QTextCursor cursor(body);
+    cursor.beginEditBlock();
+    cursor.setPosition(from);
+    cursor.setPosition(to,QTextCursor::KeepAnchor);
+    cursor.insertText(text);
+    cursor.endEditBlock();
+    return true;
+}
+List Studio::parseDraft(const QString &body) const {
+    if(body.trimmed().isEmpty() || body.size()>2097152 || body.toUtf8().size()>2097152 ||
+       body.contains(QChar::Null) || body.count('\n')>=40000)return {};
+    return readLyrics({},body);
+}
+bool Studio::saveDraft(const QString &uid,const QString &body,int revision) {
+    auto entry=m_library.entry(uid);
+    if(blind() || !isFile(entry) || integer(entry,"lyricRev")!=revision) {
+        notifyError(trText("歌曲或歌词已变化，请先导出草稿","Track or lyrics changed. Export the draft first"));return false;
+    }
+    if(parseDraft(body).isEmpty()) {notifyError(trText("歌词为空、过长或无法读取","Empty, oversized or unreadable lyrics"));return false;}
+    if(!m_library.storeLyrics(uid,"Auralis.lrc",body)) {notifyError(trText("未能保存歌词","Could not save lyrics"));return false;}
+    emit message(trText("已保存到媒体库","Saved to the library"));return true;
+}
 void Studio::importLyrics(const QString &uid,const QUrl &url) {
     const auto t=m_library.entry(uid);
     if(!isFile(t)) {notifyError(trText("请先选择本地歌曲","Select a local song first"));return;}
     QFileInfo f(url.toLocalFile());
     if(!url.isLocalFile() || !f.isFile() || f.size()>2*1024*1024 ||
-       !QStringList{"lrc","txt","srt","vtt"}.contains(f.suffix().toLower())) {
-        notifyError(trText("请选择不超过 2 MB 的 LRC、TXT、SRT 或 VTT 文件","Choose an LRC, TXT, SRT or VTT file up to 2 MB"));return;
+       !QStringList{"lrc","txt","srt","vtt","ttml","yrc"}.contains(f.suffix().toLower())) {
+        notifyError(trText("请选择不超过 2 MB 的 LRC、TTML、YRC、TXT、SRT 或 VTT 文件","Choose an LRC, TTML, YRC, TXT, SRT or VTT file up to 2 MB"));return;
     }
     const auto text=textFile(f.absoluteFilePath()).trimmed();
     if(text.isEmpty() || text.contains(QChar::Null) || text.count('\n')>40000 || readLyrics(t,text).isEmpty()) {

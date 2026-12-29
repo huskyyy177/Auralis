@@ -1,4 +1,5 @@
 #include "Plot.h"
+#include "LyricText.h"
 #ifndef AURALIS_LITE
 #include "LocalAI.h"
 #include "Control.h"
@@ -92,7 +93,7 @@ int main(int argc,char **argv) {
     QCoreApplication::setApplicationName("Auralis");
 #endif
     QCoreApplication::setOrganizationName("Auralis");
-    QCoreApplication::setApplicationVersion("1.2.0");
+    QCoreApplication::setApplicationVersion(AURALIS_VERSION);
     QGuiApplication::setHighDpiScaleFactorRoundingPolicy(Qt::HighDpiScaleFactorRoundingPolicy::PassThrough);
     if(qEnvironmentVariableIsEmpty("QSG_RHI_BACKEND")) QQuickWindow::setGraphicsApi(QSGRendererInterface::Direct3D11);
     QQuickStyle::setStyle("Basic");
@@ -170,6 +171,7 @@ int main(int argc,char **argv) {
             Plot::studio=&desk;
             WindowsKeys hotkeys(desk);gui.installNativeEventFilter(&hotkeys);
             qmlRegisterType<Plot>("Auralis",1,0,"SignalPlot");
+            qmlRegisterType<LyricText>("Auralis",1,0,"LyricText");
             qmlRegisterUncreatableType<Catalog>("Auralis",1,0,"Catalog","Managed by Auralis");
             qmlRegisterSingletonInstance("Auralis",1,0,"App",&desk);
 #ifndef AURALIS_LITE

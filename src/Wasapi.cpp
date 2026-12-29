@@ -253,8 +253,10 @@ Map Endpoint::status() const {
     if(d->asio)return d->asio->status();
     Map info{{"driverLatency",d->latencyMs},{"asio",false},{"id",d->uid}};
     UINT64 position=0,stamp=0;
-    if(d->clock && d->clockRate && SUCCEEDED(d->clock->GetPosition(&position,&stamp)))
+    if(d->clock && d->clockRate && SUCCEEDED(d->clock->GetPosition(&position,&stamp))) {
         info["clockFrames"]=qRound64(double(position)*rate()/d->clockRate);
+        info["clockTimestamp"]=qint64(stamp);
+    }
     return info;
 }
 int Endpoint::rate() const {return int(d->spec.Format.nSamplesPerSec);}

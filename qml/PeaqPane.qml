@@ -4,6 +4,7 @@ import Auralis
 ColumnLayout {
     id:root
     property var metrics:({})
+    property var advanced:({})
     property int modelIndex:1
     property real calibration:92
     property bool blind:false
@@ -51,7 +52,7 @@ ColumnLayout {
         Choice {
             Layout.preferredWidth:root.compact?134:168
             selectedIndex:root.modelIndex
-            model:[Ui.t("关闭评分","No grade"),"PEAQ · Basic","PEAQ · Advanced"]
+            model:[Ui.t("关闭评分","No grade"),"PEAQ · Basic","PEAQ · Advanced","Basic + Advanced"]
             onActivated:i=>root.modelEdited(i)
         }
         Item {Layout.fillWidth:true}
@@ -59,6 +60,12 @@ ColumnLayout {
         Num {Layout.preferredWidth:112;value:root.calibration;minimum:60;maximum:120;step:1;decimals:1;suffix:"dB SPL";onEdited:n=>root.levelEdited(n)}
     }
     Line {Layout.fillWidth:true}
+    Txt {
+        visible:!root.blind && !!root.advanced.model
+        Layout.fillWidth:true;Layout.leftMargin:14;Layout.preferredHeight:29
+        text:"Advanced   ·   ODG  "+Ui.fmt(root.advanced.odg,3)+"     DI  "+Ui.fmt(root.advanced.di,3)+"    "+(root.advanced.reason||"")
+        color:Ui.amber;numeric:true
+    }
     RowLayout {
         Layout.fillWidth:true;Layout.leftMargin:16;Layout.rightMargin:16;Layout.preferredHeight:70;spacing:16
         visible:root.valid

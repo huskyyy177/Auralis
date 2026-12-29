@@ -2,6 +2,75 @@
 #include "Dsd.h"
 #include <QtConcurrent>
 namespace audio {
+List Studio::queueMatches(const QString &query) const {
+    List rows;
+    if(blind())return rows;
+    const auto terms=query.simplified().split(' ',Qt::SkipEmptyParts);
+    for(int i=0;i<int(m_queue.size());++i) {
+        const auto row=m_queue[i].toMap();
+        const auto text=displayName(row,english())+" "+str(row,"artist")+" "+str(row,"album")+" "+
+                        str(row,"album_artist")+" "+str(row,"format")+" "+str(row,"path");
+        if(std::all_of(terms.cbegin(),terms.cend(),[&](const auto &s){return text.contains(s,Qt::CaseInsensitive);}))rows.append(i);
+    }
+    return rows;
+}
+List Studio::lyricMatches(const QString &query) const {
+    List results;
+    const auto search=query.simplified().left(160);
+    if(blind() || search.isEmpty())return results;
+    const auto terms=search.split(' ',Qt::SkipEmptyParts);
+    for(int i=0;i<m_lyrics.size();++i) {
+        const auto row=m_lyrics.at(i).toMap();
+        const auto body=str(row,"text")+" "+str(row,"translation");
+        if(std::all_of(terms.cbegin(),terms.cend(),[&](const QString &one){return body.contains(one,Qt::CaseInsensitive);}))results.append(i);
+    }
+    return results;
+}
+int Studio::lyricAt(double seconds,bool nearest) const {
+    if(blind() || !std::isfinite(seconds) || m_lyrics.isEmpty())return -1;
+    seconds+=number(m_current,"lyricOffset");
+    const auto it=std::upper_bound(m_lyrics.cbegin(),m_lyrics.cend(),seconds+1.e-7,
+        [](double at,const QVariant &item){return at<number(item.toMap(),"time");});
+    const int next=int(it-m_lyrics.cbegin());
+    if(next>0) {
+        const auto line=(it-1)->toMap();
+        if(number(line,"time")>=0 && (!line.contains("end") || seconds<number(line,"end")))return next-1;
+    }
+    // A seek can land in an instrumental break, even if the previous cursor
+    // was also inactive. Position the list at the next cue without lighting it.
+    if(!nearest || number(m_lyrics.last().toMap(),"time")<0)return -1;
+    return std::min(next,int(m_lyrics.size())-1);
+}
+int Studio::sleepSeconds() const {
+    return sleepAtEnd?-1:sleepTimer.isActive()?int((sleepDeadline.remainingTime()+999)/1000):0;
+}
+void Studio::sleepAfter(int minutes) {
+    if(minutes<0 && (m_current.isEmpty() || isLive(m_current) || compareOn))return;
+    sleepTimer.stop();
+    const bool was=sleepAtEnd;
+    sleepAtEnd=minutes<0;
+    if(sleepAtEnd && m_loop)setLoop(m_a,m_b,false);
+    if(was!=sleepAtEnd)planNext();
+    if(minutes>0) {
+        sleepDeadline=QDeadlineTimer(std::min(minutes,1440)*60000);
+        sleepTimer.start();
+    }
+    emit sleepChanged();
+}
+void Studio::clearShuffle() {
+    shuffleBag.clear();shufflePast.clear();shuffleFuture.clear();
+}
+void Studio::remapRows(int row,int dest) {
+    // Queue rows, not file ids: multiple copies of a song can be scheduled.
+    for(auto list:{&priorityRows,&shuffleBag,&shufflePast,&shuffleFuture}) {
+        if(dest<0)list->removeAll(row);
+        for(int &i:*list) {
+            if(i==row)i=dest;
+            else if(row<i && (dest<0 || dest>=i))--i;
+            else if(row>i && dest<=i)++i;
+        }
+    }
+}
 void Studio::openUrls(const QList<QUrl> &urls,int action) {
     // FileDialog.selectedFiles and DropEvent.urls are QList<QUrl> in Qt Quick.
     // Preserve the URL type until the Windows path has been decoded exactly once.
@@ -18,7 +87,7 @@ void Studio::openFiles(const List &urls,int action) {
     QStringList paths;
     for(const auto &v:urls) {auto p=asPath(v.toString());if(!p.isEmpty()) paths<<p;}
     if(paths.isEmpty()) {notifyError(trText("未收到有效的音频路径","No valid audio paths were received"));return;}
-    if(paths.size()==1 && QStringList{"lrc","srt","vtt","txt"}.contains(QFileInfo(paths.first()).suffix().toLower())) {
+    if(paths.size()==1 && QStringList{"lrc","srt","vtt","txt","ttml","yrc"}.contains(QFileInfo(paths.first()).suffix().toLower())) {
         importLyrics(id(),QUrl::fromLocalFile(paths.first()));return;
     }
     if(paths.size()==1 && paths.first().endsWith(".auralis",Qt::CaseInsensitive)) {importFile(paths.first(),"project");return;}
@@ -40,8 +109,8 @@ void Studio::playHistory(int row) {
     insertQueue({entry.isEmpty()?item:entry},2);
 }
 void Studio::clearHistory() {m_history.clear();emit historyChanged();scheduleSave();}
-void Studio::openStream(const QString &address,int rawRate,int channels) {
-    auto t=streamTrack(address.trimmed(),rawRate,channels);
+void Studio::openStream(const QString &address,int rawRate,int channels,int rawBits) {
+    auto t=streamTrack(address.trimmed(),rawRate,channels,rawBits);
     if(t.isEmpty()) {notifyError(trText("不支持的网络地址","Unsupported stream address"));return;}
     insertQueue({t},2);
 }
@@ -68,12 +137,13 @@ void Studio::insertQueue(const List &items,int action) {
             for(int i=0;i<m_queue.size();++i) if(str(m_queue.at(i).toMap(),"id")==uid) {choose(i,action==2 || (action==4 && flag(m_prefs,"autoplay")));return;}
         }
         if(m_queue.size()==1 && str(m_queue.first().toMap(),"id")=="ref" && !m_status && !isTone(items.first().toMap())) {
-            m_queue.clear();m_index=-1;row=0;
+            m_queue.clear();m_index=-1;row=0;clearShuffle();priorityRows.clear();
         }
     }
     if(action==3) {
         row=m_index+1;
-        for(int &i:priorityRows)if(i>=row)i+=int(items.size());
+        for(auto list:{&priorityRows,&shuffleBag,&shufflePast,&shuffleFuture})
+            for(int &i:*list)if(i>=row)i+=int(items.size());
         for(int i=int(items.size())-1;i>=0;--i)priorityRows.prepend(row+i);
         if(items.size()==1)m_queue.insert(row,items.first());
         else {
@@ -84,7 +154,11 @@ void Studio::insertQueue(const List &items,int action) {
             for(auto i=qsizetype(row);i<m_queue.size();++i)combined.append(m_queue.at(i));
             m_queue=std::move(combined);
         }
-    } else m_queue+=items;
+    } else {
+        m_queue+=items;
+        if(!shuffleBag.isEmpty())for(int i=row;i<m_queue.size();++i)
+            shuffleBag.insert(QRandomGenerator::global()->bounded(int(shuffleBag.size())+1),i);
+    }
     syncList();emit queueChanged();scheduleSave();
     if(action==2 || action==4 || action==8 || m_index<0) choose(row,action==2 || (action==4 && flag(m_prefs,"autoplay")));
     else {
@@ -107,11 +181,7 @@ void Studio::playNext(int row) {
 }
 void Studio::move(int row,int dest) {
     if(row<0 || dest<0 || row>=m_queue.size() || dest>=m_queue.size() || row==dest) return;
-    for(int &i:priorityRows) {
-        if(i==row)i=dest;
-        else if(row<i && dest>=i)--i;
-        else if(row>i && dest<=i)++i;
-    }
+    remapRows(row,dest);
     if(m_index==row) m_index=dest;
     else if(row<m_index && dest>=m_index) --m_index;
     else if(row>m_index && dest<=m_index) ++m_index;
@@ -122,18 +192,102 @@ void Studio::remove(int row) {
     if(row<0 || row>=m_queue.size()) return;
     const bool selectedRow=row==m_index,playing=m_status==1;
     if(selectedRow) {stop();leaveCompare();}
-    priorityRows.removeAll(row);
-    for(int &i:priorityRows)if(i>row)--i;
+    remapRows(row,-1);
     m_queue.removeAt(row);
     if(m_queue.isEmpty()) {clearQueue();return;}
-    if(selectedRow) choose(std::min(row,int(m_queue.size()-1)),playing);
+    if(selectedRow) {m_index=-1;choose(std::min(row,int(m_queue.size()-1)),playing);}
     else if(row<m_index) --m_index;
     syncList();planNext();emit queueChanged();scheduleSave();
 }
 void Studio::clearQueue() {
-    stop();leaveCompare();priorityRows.clear();m_queue.clear();m_index=-1;m_current.clear();
+    stop();leaveCompare();priorityRows.clear();clearShuffle();m_queue.clear();m_index=-1;m_current.clear();
+    if(sleepAtEnd)sleepAfter(0);
     m_a=m_b=-1;m_loop=false;m_from=m_to=0;
     syncList();refreshCurrent();emit queueChanged();scheduleSave();
+}
+List Studio::listContents(const QStringList &ids) const {
+    if(blind())return {};
+    const auto names=playlists();
+    const QSet<QString> wanted(ids.cbegin(),ids.cend());
+    List output;
+    for(int i=0;i<lists.size();++i) {
+        const auto tracks=i==m_listIndex?m_queue:lists.at(i).toMap().value("tracks").toList();
+        QSet<QString> found;
+        for(const auto &item:tracks) {
+            const auto uid=str(item.toMap(),"id");
+            if(wanted.contains(uid))found.insert(uid);
+            if(found.size()==wanted.size())break;
+        }
+        output.append(Map{{"name",names.value(i)},{"count",tracks.size()},{"present",found.size()},
+                          {"full",found.size()==wanted.size()},{"active",i==m_listIndex}});
+    }
+    return output;
+}
+bool Studio::saveToList(const QStringList &ids,int row,const QString &name) {
+    if(blind() || row< -1 || row>=lists.size() || ids.isEmpty())return false;
+    const auto label=name.trimmed().left(120);
+    if(row<0 && (label.isEmpty() || playlists().contains(label,Qt::CaseInsensitive))) {
+        notifyError(trText("请使用其他歌单名称","Choose a different playlist name"));return false;
+    }
+    auto list=row<0?Map{{"name",label}}:lists.at(row).toMap();
+    auto tracks=row==m_listIndex?m_queue:list.value("tracks").toList();
+    QSet<QString> seen;
+    for(const auto &item:std::as_const(tracks))seen.insert(str(item.toMap(),"id"));
+    List added;
+    for(const auto &uid:ids) {
+        if(seen.contains(uid))continue;
+        auto item=m_library.entry(uid);
+        if(!isFile(item))continue;
+        seen.insert(uid);added.append(item);
+    }
+    if(added.isEmpty())return false;
+    if(row==m_listIndex)insertQueue(added,1);
+    else {
+        tracks+=added;list["tracks"]=tracks;
+        if(row<0)lists.append(list);else lists[row]=list;
+        emit queueChanged();scheduleSave();
+        emit message(trText("已加入歌单","Added to playlist")+" · "+str(list,"name")+" · "+QString::number(added.size()));
+    }
+    return true;
+}
+bool Studio::playAlbum(const QString &uid,const QString &start) {
+    if(blind() || taskType=="sweep")return false;
+    const auto release=m_library.album(uid);
+    const auto ids=release.value("ids").toStringList();
+    List songs;
+    int first=start.isEmpty()?0:-1;
+    for(const auto &id:ids) {
+        const auto song=m_library.entry(id);
+        if(!isFile(song) || flag(song,"missing"))continue;
+        if(id==start)first=int(songs.size());
+        songs.append(song);
+    }
+    if(songs.isEmpty() || first<0)return false;
+    syncList();
+    // Reuse an identical list. Named queues with other tracks stay intact.
+    int target=-1;
+    for(int i=0;i<lists.size();++i) {
+        const auto tracks=lists.at(i).toMap().value("tracks").toList();
+        if(tracks.size()!=songs.size())continue;
+        if(std::equal(songs.cbegin(),songs.cend(),tracks.cbegin(),[](const auto &a,const auto &b){
+            return str(a.toMap(),"id")==str(b.toMap(),"id");
+        })) {target=i;if(i==m_listIndex)break;}
+    }
+    if(target<0) {
+        const auto names=playlists();
+        const auto base=str(release,"name").trimmed().left(110);
+        auto name=base;
+        for(int i=2;names.contains(name,Qt::CaseInsensitive);++i)name=base+" · "+QString::number(i);
+        target=int(lists.size());
+        lists.append(Map{{"name",name},{"tracks",songs}});
+    }
+    if(compareOn)leaveCompare();
+    finishListening();
+    priorityRows.clear();clearShuffle();m_listIndex=target;m_queue=std::move(songs);m_index=-1;
+    syncList();
+    selectTrack(first,true,false);
+    scheduleSave();
+    return true;
 }
 void Studio::listAction(const QString &verb,int row,const QString &name) {
     if(verb=="add" && !name.trimmed().isEmpty()) {
@@ -145,10 +299,12 @@ void Studio::listAction(const QString &verb,int row,const QString &name) {
         if(!name.trimmed().isEmpty()) {t["name"]=name.trimmed();lists[row]=t;}
     } else if(verb=="copy") {
         auto t=lists.at(row).toMap();auto items=t["tracks"].toList();
-        if(!m_current.isEmpty()) {items.append(m_current);t["tracks"]=items;lists[row]=t;if(row==m_listIndex)m_queue=items;}
+        if(!m_current.isEmpty()) {items.append(m_current);t["tracks"]=items;lists[row]=t;if(row==m_listIndex){
+            m_queue=items;if(!shuffleBag.isEmpty())shuffleBag.append(int(items.size()-1));planNext();
+        }}
     } else {
         if(verb=="remove" && lists.size()<=1) return;
-        syncList();stop();leaveCompare();priorityRows.clear();
+        syncList();stop();leaveCompare();priorityRows.clear();clearShuffle();
         if(verb=="remove") {lists.removeAt(row);row=std::min(row,int(lists.size())-1);}
         m_listIndex=row;m_queue=lists.at(row).toMap().value("tracks").toList();
         m_index=-1;m_current.clear();m_from=m_to=0;m_a=m_b=-1;m_loop=false;
@@ -161,14 +317,24 @@ void Studio::choose(int row,bool start) {
     if(compareOn) leaveCompare();
     selectTrack(row,start,false);
 }
-void Studio::selectTrack(int row,bool start,bool transition) {
+void Studio::selectTrack(int row,bool start,bool transition,double position) {
     if(!transition) { sessionId=engine.stop();setStatus(0); }
     finishListening();
     priorityRows.removeAll(row);
+    if(integer(m_prefs,"mode")==3) {
+        shuffleBag.removeAll(row);
+        if(m_index>=0 && row!=m_index) {
+            if(!shuffleFuture.isEmpty() && shuffleFuture.back()==row)shuffleFuture.removeLast();
+            else shuffleFuture.clear();
+            shufflePast.append(m_index);
+            if(shufflePast.size()>2048)shufflePast.removeFirst();
+        }
+    }
     m_index=row; m_current=m_queue.at(row).toMap();
+    if(sleepAtEnd && isLive(m_current))sleepAfter(0);
     auto fresh=m_library.entry(id());
     if(!fresh.isEmpty()) m_current=fresh;
-    m_position=0.;m_from=0;m_to=0;m_a=m_b=-1;m_loop=false;started=false;
+    m_position=position;m_from=0;m_to=0;m_a=m_b=-1;m_loop=false;started=false;
     emit queueChanged(); refreshCurrent();
     if(transition) planNext();else if(start) play();
     scheduleSave();
@@ -184,7 +350,7 @@ void Studio::refreshCurrent() {
     if(number(m_prefs,"low")>=safeRate(m_current)*.5 || number(m_prefs,"high")>safeRate(m_current)*.5) {
         m_prefs["low"]=0.;m_prefs["high"]=0.;emit prefsChanged();
     }
-    m_lyrics=isFile(m_current)?m_library.lyricsFor(m_current):List{};
+    m_lyrics=isFile(m_current)?m_library.lyricsFor(m_current,&m_lyricSource):List{};
     emit currentChanged();emit markersChanged();emit positionChanged();emit rangeChanged();emit selectionChanged();
     emit metersChanged();emit reportChanged();emit regionChanged();emit zoomChanged();
     if(!isLive(m_current) && !m_current.isEmpty()) {
@@ -194,12 +360,19 @@ void Studio::refreshCurrent() {
 }
 int Studio::successor(int direction,bool automatic) {
     int n=int(m_queue.size());
-    if(!n) return -1;
+    if(!n || (automatic && sleepAtEnd)) return -1;
     if(direction>0 && queuedNext()>=0 && queuedNext()<n)return queuedNext();
     int mode=integer(m_prefs,"mode");
     if(automatic && mode==2) return m_index;
     if(mode==3 && n>1) {
-        int i=QRandomGenerator::global()->bounded(n-1);return i>=m_index?i+1:i;
+        if(direction<0 && !shufflePast.isEmpty())return shufflePast.back();
+        if(direction>0 && !shuffleFuture.isEmpty())return shuffleFuture.back();
+        if(shuffleBag.isEmpty()) {
+            shuffleBag.reserve(n);
+            for(int i=0;i<n;++i)if(i!=m_index)shuffleBag.append(i);
+            std::shuffle(shuffleBag.begin(),shuffleBag.end(),*QRandomGenerator::global());
+        }
+        return shuffleBag.back();
     }
     int index=m_index+direction;
     if(automatic && mode==0 && (index<0 || index>=n)) return -1;
@@ -207,6 +380,7 @@ int Studio::successor(int direction,bool automatic) {
 }
 void Studio::planNext() {
     nextIndex=compareOn || isLive(m_current) ? -1:successor(1,true);
+    emit nextPlanned();
     Map next=nextIndex>=0?m_queue.at(nextIndex).toMap():Map{};
     if(m_status) {setDsdOptions(next,m_prefs);engine.setNext(next,gainFor(next));}
 }
@@ -220,6 +394,7 @@ void Studio::scheduleMeter() {
     else clock.stop();
 }
 void Studio::setStatus(int s) {
+    if(s!=2){resumeByRestart=false;reconnectDevice.clear();}
     if(m_status==s) return;
     if(m_status==1 && listenTime.isValid()) {heard+=listenTime.elapsed()/1000.;listenTime.invalidate();}
     m_status=s;
@@ -235,6 +410,7 @@ void Studio::startEngine() {
     previewTimer.stop();if(previewJob) previewJob->cancelled=true;
     if(m_loop && (m_position<m_a || m_position>=m_b)) m_position=m_a;
     if(duration()>0 && m_position>=duration()) m_position=0;
+    if(profiling())profile(!blind(),true);
     Playback p;
     p.dsdMode=compareOn?0:m_dsdMode;
     p.track=m_current;p.settings=m_prefs;p.dsp=m_dsp;p.position=m_position;p.gain=gainFor(m_current);
@@ -243,7 +419,7 @@ void Studio::startEngine() {
         p.track=slotA;p.b=slotB;
         p.offsetB=number(lastCompare,"offset");
         p.alignment=lastCompare;
-        for(auto key:{"response","perception","intervals","thirdOctaves","peaq"})p.alignment.remove(key);
+        for(auto key:{"response","perception","intervals","thirdOctaves","peaq","peaqAdvanced","clockIntervals","maskTimeline"})p.alignment.remove(key);
         p.gain=amp(number(lastCompare,"gainA"));p.gainB=amp(number(lastCompare,"gainB"));
         if(flag(lastCompare,"flipB"))p.gainB=-p.gainB;
         const double start=bounded(lastCompare,"begin",std::max(0.,-p.offsetB),0.,duration());
@@ -261,6 +437,7 @@ void Studio::startEngine() {
         setDsdOptions(p.next,m_prefs);
         p.nextGain=gainFor(p.next);
     }
+    emit nextPlanned();
     if(p.dsdMode && integer(p.track,"dsdRate")){live.reset();emit metersChanged();}
     engine.select(compareOn?(audible=="X"?hidden:audible=="B"?1:audible=="Δ"?2:0):0);
     engine.bus.discard();++meterRevision;
@@ -271,7 +448,7 @@ void Studio::toggle() { if(m_status==1) pause();else play(); }
 void Studio::play() {
     if(taskType=="sweep"){cancelJob();return;}
     if(m_status==1) return;
-    if(m_status==2) {engine.pause(false);setStatus(1);return;}
+    if(m_status==2 && !resumeByRestart) {engine.pause(false);setStatus(1);return;}
     if(m_current.isEmpty()) {
         if(m_queue.isEmpty()) {emit message(trText("请先打开音频或选择测试信号","Open audio or select a test signal"));return;}
         choose(0,true);return;
@@ -279,6 +456,7 @@ void Studio::play() {
     startEngine();
 }
 void Studio::pause() {
+    reconnectDevice.clear();
     if(m_status!=1) return;
     engine.pause(true);setStatus(2);
     scheduleSave();
@@ -286,13 +464,22 @@ void Studio::pause() {
 void Studio::stop() {
     if(taskType=="sweep")cancelJob();
     sessionId=engine.stop();engine.bus.discard();setStatus(0);finishListening();
-    if(integer(m_device,"dsdMode"))updateDevices();
+    if(integer(m_device,"dsdMode") || flag(m_device,"pendingRestart"))updateDevices();
     else {m_device["waiting"]=false;emit deviceChanged();}
     m_position=0.;emit positionChanged();scheduleSave();
 }
 void Studio::next(int direction) {
     int row=successor(direction,false);
-    if(row>=0) choose(row,m_status!=0);
+    if(row<0)return;
+    if(direction<0 && integer(m_prefs,"mode")==3 && !shufflePast.isEmpty()) {
+        shufflePast.removeLast();
+        shuffleFuture.append(m_index);
+        // Backtracking doesn't create another entry in the history.
+        m_index=-1;
+    }
+    const bool paused=m_status==2;
+    choose(row,m_status==1);
+    if(paused){resumeByRestart=true;setStatus(2);updateDevices();}
 }
 void Studio::seek(double time) {
     if(isLive(m_current) || m_current.isEmpty() || !std::isfinite(time)) return;
@@ -301,7 +488,7 @@ void Studio::seek(double time) {
     emit positionChanged();
     if(m_status==1) startEngine();
     else {
-        if(m_status==2) {sessionId=engine.stop();setStatus(0);}
+        if(m_status==2) {sessionId=engine.stop();resumeByRestart=true;updateDevices();}
         previewSoon();
     }
     scheduleSave();
@@ -313,8 +500,9 @@ void Studio::setLoop(double a,double b,bool enabled) {
     m_loop=enabled && m_a>=0 && m_b>m_a && m_b-m_a>=1./safeRate(m_current);
     if(enabled && !m_loop) emit message(trText("请将 B 点放在 A 点之后","Place B after A"));
     if(m_loop && (m_position<m_a || m_position>=m_b)) {m_position=m_a;emit positionChanged();}
+    if(m_loop && sleepAtEnd)sleepAfter(0);
     if((was || m_loop) && m_status==1) startEngine();
-    else if((was || m_loop) && m_status==2) {sessionId=engine.stop();setStatus(0);}
+    else if((was || m_loop) && m_status==2) {sessionId=engine.stop();resumeByRestart=true;updateDevices();}
     emit rangeChanged();scheduleSave();
 }
 void Studio::selectRange(double a,double b) {

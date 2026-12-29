@@ -42,11 +42,36 @@ In CSV, rate and channels give the PCM rate and source channel count. dsdRate gi
 
 Automatic artwork matching first looks for an image with the same base name as the audio, then for cover, folder or front. Supported extensions include JPG, PNG, JPEG, WebP and BMP. Use **Extract original** to save the selected cover. Click the artwork to switch images when more than one is available. Extraction retains the original image bytes. Artwork selection is a local display preference. Writing tags changes the audio file.
 
+### Likes and matching recordings
+
+Click the heart on a track to add it to Liked songs. Likes and star ratings are independent. To review possible duplicates, select or filter 2 to 4096 local tracks and choose Find matching recordings. The scan compares recordings within two seconds of one another in length. It checks three excerpts for acoustic similarity, polarity and consistent delay. A match at two or more positions qualifies for review. Check versions and paths by ear before organizing them. Scanning and exporting results leave every source file in place.
+
 ### Organizing files
 
 Use Ctrl or Shift to select multiple items. Right-click to edit tags, choose artwork or organize files. Saving tags changes the file itself. Review source paths, destinations and conflicts before committing. Copy and move act only on selected audio files. External lyrics, artwork and playlists stay in their original locations. Automatic matching uses the new filename and directory. When you copy a track using Organize, its manually imported lyrics are also copied to an independent library entry. Audio referenced by indexed cue tracks and SACD images are skipped.
 
 ## Queue and navigation
+
+### Now Playing
+
+Double-click a library track or use its play button. **Ctrl+O** loads audio silently by default. Click the artwork in the transport or press **Alt+2** for Now Playing. Click the record or press Space to pause or resume. The record stops turning while paused or buffering. Click the title for track information, the artist to browse the library, the album to view its tracks, or the format to see the signal path.
+
+The More menu switches between vinyl and a square sleeve, toggles rotation and the artwork backdrop, and controls automatic expansion. High contrast uses a solid backdrop. Press **V** to switch between lyrics and visualization. Tracks without lyrics show a spectrum by default. Press **V** to switch to a waveform. Both use the current live monitor tap and analysis settings. Stopped playback may show a short preview. Blind trials and direct DSD playback hide the signal display.
+
+Press **F11** for full screen. **Esc** dismisses search, queue or focus mode before returning to the previous workspace. **Ctrl+Alt+2** opens the player workspace with listening history, markers and time selections.
+
+### Albums and playlists
+
+Click the album name or press **A** in Now Playing. You can also choose View album from a library row. The album lists local tracks by disc and track number, including tags such as 2/10. Natural file path order breaks ties. Release IDs and album artist or artist tags help separate same-title releases. Playback skips missing files.
+
+Play album starts at the beginning. Click a track to start there. The previous queue is kept and a playlist with the same sequence is reused. Further playback follows the current mode. Choose sequential playback to hear the album in order. The library also has a Disc / track sort.
+
+Press **Ctrl+D** to add the current track to a playlist or create a new one. You can also right-click a library selection or add the entire album. Existing songs are skipped and adding to another playlist preserves playback. Press **Q** and click the queue name to switch playlists. Switching loads the first song. Press Space to start.
+
+### Queue and transitions
+
+Press **Q** to show the queue and **Ctrl+F** to search by title, artist or album. Play a track, move it, put it next or remove it using the row controls. Click the preview near the end of a track to see the queue. Shuffle cycles through a round and Previous follows listening history. The moon button pauses playback after 10 to 90 minutes or stops at the end of the current track.
+
 
 The menu beside the queue name creates, renames, switches and exports queues. Use **Play next** to give a track priority over shuffle or repeat. Playback modes include sequential, repeat queue, repeat one and shuffle.
 
@@ -54,15 +79,31 @@ Use **Ctrl+G** to seek by time or sample position. Press **[** to set a start po
 
 The engine predecodes the next local track where the output format allows a continuous handover. Device restarts, exclusive rate changes, streams or encoder padding may interrupt continuity.
 
+Under Settings → General → Track transition, keep gapless playback or pick a 1, 2, 3, 5 or 8 second crossfade. Overlap requires local stereo PCM in shared mode at normal speed and pitch. Track length and prebuffering can shorten or prevent an overlap. Exclusive output, pass-through, A–B loops and comparison listening retain their own paths. After the handoff the new playhead includes time already heard in the overlap.
+
 ### Import and synchronize lyrics
 
-Press **Alt+2**, choose **Import lyrics** or drop one LRC, TXT, SRT or VTT file onto the main window. The file size limit is 2 MiB. Track information also has a Lyrics button. The local library stores a copy of the imported text for that song.
+Drop a single lyric file onto the window or choose Import lyrics. Supported formats are LRC, TTML, YRC, TXT, SRT and VTT. A manual import is limited to 2 MiB and stored in the local library. Use automatic removes this binding. The player tries matching TTML, YRC, LRC, SRT and VTT files beside the song, then reads embedded lyrics. Unreadable structured files are skipped. Local TTML uses absolute timestamps. YRC must be plain text. Untimed text can be read but has no synchronized scrolling.
 
-**Use automatic** removes the manual binding. The player looks beside the song for a matching LRC, SRT or VTT file, in that order, then reads embedded lyrics. Enhanced LRC supports word timing. Untimed TXT appears line by line. Click a timed line to seek. The offset spans ±30 seconds. A positive value brings the text forward.
+Enhanced LRC supports line and word timestamps. A second line at the same time can supply a translation. An empty timed line can mark a break. Press **L** for lyrics only. Adjust size, centering, translations and per-song offset in Lyrics settings. A positive offset shows lyrics earlier. **Ctrl+Up / Down** adjusts by 0.1 seconds within ±30 seconds.
+
+Click a timed line to seek. Manual scrolling suspends tracking for about four seconds. Choose Follow lyrics to return immediately. **Ctrl+Shift+F** searches original lines and translations. Use Up and Down to review matches and Enter to seek. Right-click a line to copy, bookmark or loop it. For a longer loop set A at the first line and B at the last. Clear it in the A–B menu.
+
+### Lyrics and timing
+
+Use the pen button and enter one line per cue. During playback press **Ctrl+Enter** to stamp the current line and advance. **Ctrl+Shift+Enter** inserts a word timestamp at the cursor. Give translations the same timestamp as the original. Preview, undo, redo or revert before saving. The editor uses LRC, so source-specific layout and extra metadata may be lost.
+
+Save lyrics updates the library copy and leaves the audio and companion files untouched. Export LRC saves separate text. Unsaved drafts last for this session and stay with the original track when playback advances.
+
+### Mini player and desktop lyrics
+
+Press **Ctrl+Shift+M** for the mini player or **Ctrl+Shift+L** for desktop lyrics. Hover to change pinning, type size, color and background opacity. Locking lets clicks pass through. Press **Ctrl+Shift+L** in the main window to unlock. The two modes keep their own positions and widths.
 
 ## Output and integer PCM
 
 Open **Settings → Audio output** for WASAPI shared, exclusive or installed ASIO drivers. Shared mode follows the Windows mix format. Exclusive mode reserves the device. Check supported rates, bit depths and buffer sizes if negotiation fails. ASIO uses PCM channels provided by the vendor driver.
+
+For a named WASAPI shared device there is an optional 90-second reconnect window. It is off by default. Loss of the device holds the playhead. If enabled, a playing local PCM track can resume on the same endpoint when it returns. Manual pause, stop, track changes, exclusive output, ASIO, direct DSD and comparisons do not trigger this restart. Check hardware volume before reconnecting.
 
 ### Check the signal path
 
@@ -92,6 +133,10 @@ The meter menu saves PNG, CSV or JSON. The spectrum also supports SVG. Export lo
 
 Full-track analysis runs in the background. The waveform and time-frequency chart share a time axis. Changing the window, FFT size, overlap or measurement channel requires fresh analysis. Zooming into STFT triggers local refinement. CQT and Morlet views are computed separately on demand.
 
+### Multi-resolution spectrum and stereo history
+
+The multi-resolution STFT uses three Hann windows centered at the same time. At 48 kHz it uses 16384, 4096 and 1024 samples in the low, middle and high bands with transitions at 250 and 2500 Hz. Use range measurements for precise integrated energy. Correlation and width show how the stereo image changes over time. The phase histogram uses 5° energy-weighted bins. Take care with correlation in very quiet passages.
+
 ### Measure a frequency range
 
 1. Drag a time selection on the waveform or use the exact selection dialog.
@@ -105,6 +150,14 @@ Band share integrates the Welch power spectrum across the requested frequency in
 Mark each range, then open **Analysis → Marked ranges** for separate measurements and a combined report. Point markers are for navigation. Use **Measurement snapshot** to compare a stored baseline with current readings.
 
 ## Quality metrics
+
+### Diagnostics and time ranges
+
+Press **F5**, then open Quality → Diagnostics. An empty query shows findings such as full-scale samples, silence and phase issues. Try “all bass rises”, “1-3 s RMS above -24 dBFS” or “2-4 s 900-1100 Hz > -12 dBFS”. Review the parsed time, frequency, threshold and units. Select a result to inspect its offline range.
+
+Keyword and numeric filters use existing measurements. A bass transient alone cannot identify the instrument. A custom band uses approximate peak values in the multi-resolution display cells. Use selection measurements for integrated band RMS. Narrow the time range if a list is truncated. HTML, PDF, CSV and JSON reports include diagnostic evidence.
+
+### Loudness and dynamics
 
 **LUFS-I, LUFS-M, LUFS-S, LRA and True Peak** use libebur128. Momentary and short-term windows span about 400 ms and 3 s. Very short or quiet material can lack a valid reading. True Peak in dBTP includes estimated intersample peaks.
 
@@ -154,9 +207,15 @@ Residual over time shows interval RMS and peak plus the absolute frame and chann
 
 ### Perceptual estimates
 
-A is the reference and B is the test. In PEAQ select Basic, Advanced or Off and set the SPL of a full-scale sine, then run Compare. Both pairs are converted to a common 48 kHz grid. Basic uses eleven model output variables and Advanced uses five. DI is the distortion index. ODG near zero indicates a small predicted impairment and −4 corresponds to very annoying. The neural estimate can slightly exceed these nominal anchors.
+A is the reference and B is the test. In PEAQ select Basic, Advanced, both models or Off and set the SPL of a full-scale sine, then run Compare. Both pairs are converted to a common 48 kHz grid. Basic uses eleven model output variables and Advanced uses five. DI is the distortion index. ODG near zero indicates a small predicted impairment and −4 corresponds to very annoying. The neural estimate can slightly exceed these nominal anchors.
 
 GstPEAQ is a research estimate. Upstream reports that its results fall outside some ITU-R BS.1387-1 conformance tolerances. It does not provide certification or a subjective MOS. Less than a second of overlap, silent inputs and incomplete model outputs can prevent a grade. Auditory masking separately estimates noise-to-mask ratio, above-mask fraction and weighted log spectral distance by Bark band.
+
+### Versions and clocks
+
+Select versions of the same recording in the library or use a queue with 2 to 65 local tracks. Open Compare → Versions & clocks and confirm the first item as the reference. Rank by null depth, noise-to-mask ratio or weighted spectral distance. Weak alignments, short overlaps and missing readings are excluded. Export JSON or CSV, or load a candidate for closer A/B inspection. A rank applies only to the chosen metric.
+
+Review anchor coverage, local drift and linear trends. Ppm indicates parts per million in relative clock rate. A 95% interval is conditional on the fitted model and accepted anchors. It cannot cover all hardware errors. This compares existing recordings and does not lock live devices together. The masking timeline locates the strongest predicted errors in time and frequency.
 
 ### Blind listening
 
@@ -180,11 +239,19 @@ Delay compensation uses the latency reported by each effect. A Float32 main bus 
 
 A latency change updates the live report. If latency changes partway through an offline render, the job stops to prevent a shifted file. Wait for the plug-in settings to settle before rendering.
 
+### Performance and parameter envelopes
+
+Enable Performance in the DSP window. During playback check each node's median and P95 execution time, share of the audio period, input and output peaks and RMS. Plug-in latency in samples is separate from processing time. Thread CPU excludes external plug-in processes. Supply interruptions, device overruns and missed meter blocks have separate counters. The device clock estimate is relative to the system timer and sensitive to scheduling jitter. Reset or export the profile as JSON.
+
+Choose an envelope lane and enable the matching module. Drag points or enter source time and value. Each lane supports up to 256 points. Values interpolate linearly per sample and hold beyond the endpoints. Seeks and speed changes use source time. Clear a lane to restore its static parameter. Chain presets retain envelopes. A/B snapshots last for the current session.
+
 ### Synchronized nodes
 
 In DSP choose node analysis. Use the start, selection, playhead or a custom start for up to 600 seconds. A single pass captures enabled modules and effect slots, compensating cumulative reported plug-in latency. Intentional channel delays and filter phase remain. Global bypass yields only source and output. Multichannel processing supports up to eight channels.
 
 Gain, residual and similarity use the original input as reference. Overlay mean spectra or RMS timelines for any two stages. Changing the chain marks the stored report stale. Measure again before exporting. External effects require local trust.
+
+Select two active nodes and a channel to compare gain, residual, phase and coherence after compensating for differences in reported plug-in latency. For a known test tone, enter its frequency to measure distortion over the first three seconds, up to 384000 frames. Music, noise and low-coherence passages are unsuitable for tone measurements.
 
 ## Inputs and streams
 
@@ -194,7 +261,7 @@ Open **Tools → Inputs & loopback** to analyze a microphone, line input, ASIO i
 
 Press **Ctrl+U** for network audio. Automatic detection suits HTTP(S) and radio. To receive raw PCM from SDRX or a similar sender, match its protocol, sample rate and channel count. Raw PCM uses signed 16-bit little-endian samples. An example listener address is `udp://0.0.0.0:7355`.
 
-RTP L16 uses network byte order. Choose mono or stereo with a listener such as `rtp://0.0.0.0:5004`. Static payloads 10 and 11 and dynamic payloads 96 through 127 are supported. The display tracks received, missing, late and malformed packets and jitter. Gaps are filled with silence.
+RTP L16 and L24 use network byte order. Choose mono or stereo with a listener such as `rtp://0.0.0.0:5004`. L16 accepts static payloads 10 and 11 or dynamic payloads 96 through 127. L24 requires dynamic payloads 96 through 127. Match the sender's sample rate and channel count. The display tracks received, missing, late and malformed packets and jitter. Gaps are filled with silence.
 
 More prebuffering absorbs extra jitter at the cost of startup delay. The local queue time excludes upstream latency. Stream addresses may appear in local sessions and projects. Omit credentials.
 
@@ -204,7 +271,9 @@ Use a generated reference or a local recording. Lower volume before playing a to
 
 ### Distortion
 
-Enter the known fundamental. The meter fits sine and cosine components at the requested frequency and checks harmonics up to order 12 or Nyquist. THD+N includes residual energy after removing the fundamental and DC. SINAD expresses the inverse relationship. Two-tone IMD checks sum, difference and selected third-order products. Musical harmonics confound these methods.
+Enter the known excitation frequency and set the highest harmonic between 2 and 32. Components above Nyquist are omitted. The fit includes DC, fundamentals and harmonics. Two-tone measurements also use sum, difference and third-order products. Inspect the usable duration and component separation before interpreting a reading. Musical harmonics confound these tests.
+
+THD compares harmonics to the fundamental. THD+N includes in-band residual noise and distortion after removing DC and the fundamental. SINAD compares signal to noise plus distortion. Keep the fundamental inside the selected band. In-band and full-band SINAD can differ substantially. Match excitation, level, bandwidth and sample rate when comparing equipment.
 
 ### Impulse and transfer
 
@@ -232,6 +301,8 @@ Enter room dimensions and air temperature to compare measured low-frequency peak
 
 ### Microphone and headphone correction
 
+Interface loopback and microphone calibration curves can be applied independently or together. Use a broadband two-channel measurement with reference and loopback signals to export a CSV relative to 1 kHz. Load it as the interface curve and verify the covered frequency range and sign. Reports keep the raw response and both adjustments. Avoid applying the same compensation twice.
+
 Microphone calibration accepts frequency in Hz and relative level in dB. Choose Subtract response for a measured microphone response, or Add correction for a supplied compensation. Only in-band magnitude and the equalizer fit change. The raw IR, decay, phase and SPL calibration are preserved.
 
 Choose Response file to use the previous measurement or import a measured and optional target curve. CSV, TSV, TXT, FRD and CAL files use Hz and dB as the first two columns. Include at least eight distinct frequencies over an octave. Use a target consistent with your headphone measurement fixture. With no target file, the default is flat plus the chosen tilt.
@@ -249,6 +320,8 @@ The Analysis menu exports track reports, spectra and live snapshots. Selections 
 The cache, log and library live under the local application data directory. Clearing cached results keeps media, queues and the library index. Press F5 if another program modified a source while retaining its size and modification time.
 
 ## Keyboard shortcuts
+
+**Alt+2** opens Now Playing. **Ctrl+Alt+2** opens the player workspace. In Now Playing, **L** focuses lyrics, **V** switches visualizations, **Q** toggles the queue, **Ctrl+F** searches the queue and **Ctrl+Shift+F** searches lyrics. **Ctrl+Shift+M** opens the mini player and **Ctrl+Shift+L** opens or unlocks desktop lyrics.
 
 **Ctrl+O** opens files. **Ctrl+Shift+O** adds a folder. **Ctrl+U** opens a stream.
 
@@ -280,6 +353,8 @@ Press **Ctrl+K** or right-click a local track in the library. The models in the 
 
 Open Inference resources and queue to set the memory budget, model precision and block size. Zero MiB selects automatic budgeting. Driver allocations can briefly exceed the observed budget. Up to 24 jobs can wait for one active inference worker. Pause, resume, cancel or promote a waiting task. An active block may need time to finish. Revisit up to ten recent results in this session.
 
+Quality → Diagnostics can display CLAP tags and instrument candidates, RMVPE pitch, Basic Pitch notes and Whisper segments already computed for the same track. Check the source and time span, then compare the evidence with energy, spectrum and dynamics. A whole-track tag alone cannot locate a specific event. Diagnostic queries do not launch inference.
+
 ### Text, similarity and labels
 
 Describe a sound in English or Chinese and press Enter. The first search builds CLAP features for available local tracks. Choose **Update index** to process missing tracks in advance or **Indexed only** to skip them. Double-click a result to play. Row actions include queueing, similarity search and separation.
@@ -306,7 +381,7 @@ Open Settings → AI control · MCP and copy the desktop or independent configur
 
 Import, export, DSP edits, playback, capture and external analyzers have separate session grants. Independent mode uses a separate library, allows local imports, exports and DSP edits, and disables playback and capture. Files are created in MCP Exports in the corresponding data directory. Disable the desktop switch to disconnect clients.
 
-Ask your assistant to call auralis_status, import audio, wait for the job and interpret measured results by frequency band. The docs/MCP.md file describes all 28 tools. The mcp folder contains configuration examples and an optional Python client.
+Ask your assistant to call auralis_status, import audio, wait for the job and interpret measured results by frequency band. The docs/MCP.md file describes all 31 tools. The mcp folder contains configuration examples and an optional Python client.
 
 ## Updates and incident reports
 

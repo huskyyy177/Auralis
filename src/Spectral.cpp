@@ -1,60 +1,8 @@
 #include "Spectral.h"
 #include <numeric>
-#include <mutex>
 
 namespace audio {
-std::mutex &plannerLock() {static std::mutex m;return m;}
-#ifdef AURALIS_FFTW
-Fourier::Fourier(int n):size(n) {
-    static_assert(sizeof(Complex)==sizeof(fftwf_complex));
-    time=fftwf_alloc_real(n);
-    frequency=fftwf_alloc_complex(n/2+1);
-    if(time && frequency) {
-        std::lock_guard guard(plannerLock());
-        fwd=fftwf_plan_dft_r2c_1d(n,time,frequency,FFTW_ESTIMATE);
-        back=fftwf_plan_dft_c2r_1d(n,frequency,time,FFTW_ESTIMATE);
-    }
-    if(!valid()) {
-        std::lock_guard guard(plannerLock());
-        if(fwd) fftwf_destroy_plan(fwd);
-        if(back) fftwf_destroy_plan(back);
-        fftwf_free(time);fftwf_free(frequency);
-        throw std::runtime_error("FFTW allocation failed");
-    }
-}
-Fourier::~Fourier() {
-    std::lock_guard guard(plannerLock());
-    fftwf_destroy_plan(fwd); fftwf_destroy_plan(back);
-    fftwf_free(time); fftwf_free(frequency);
-}
-void Fourier::forward(float *src,Complex *dest) const {
-    std::memcpy(time,src,sizeof(float)*size);
-    fftwf_execute(fwd);
-    std::memcpy(dest,frequency,sizeof(Complex)*(size/2+1));
-}
-void Fourier::inverse(Complex *src,float *dest) const {
-    std::memcpy(frequency,src,sizeof(Complex)*(size/2+1));
-    fftwf_execute(back);
-    float scale=1.f/size;
-    for(int i=0;i<size;++i) dest[i]=time[i]*scale;
-}
-#else
-Fourier::Fourier(int n):size(n) {
-    static_assert(sizeof(Complex)==sizeof(AVComplexFloat));
-    float norm=1.f/size, unity=1.f;
-    if(av_tx_init(&ctx,&fwd,AV_TX_FLOAT_RDFT,0,size,&unity,AV_TX_UNALIGNED)<0 ||
-       av_tx_init(&inv,&back,AV_TX_FLOAT_RDFT,1,size,&norm,AV_TX_UNALIGNED)<0)
-        throw std::runtime_error("Cannot initialise RDFT");
-}
-Fourier::~Fourier() { av_tx_uninit(&ctx); av_tx_uninit(&inv); }
-void Fourier::forward(float *src,Complex *dest) const { fwd(ctx,dest,src,sizeof(float)); }
-void Fourier::inverse(Complex *src,float *dest) const { back(inv,dest,src,sizeof(Complex)); }
-#endif
-
 Spectrum::Spectrum(int n,int window):size(n),fft(n),values(n/2+1),win(n)
-#ifndef AURALIS_FFTW
-    ,temp(n),bins(n/2+1)
-#endif
 {
     double sum=0,sq=0;
     for(int i=0;i<n;++i) {
@@ -91,15 +39,9 @@ void Spectrum::measureStereo(const float *pcm,int mode) {
     finish();
 }
 void Spectrum::finish() {
-    // Window into the FFTW plan's aligned input, then consume its complex
-    // output directly. No temporary time or bin array on this path.
-#ifdef AURALIS_FFTW
-    fftwf_execute(fft.fwd);
-    magnitudeBins(&fft.frequency[0][0],values.data(),int(values.size()),float(norm));
-#else
-    fft.forward(temp.data(),bins.data());
-    magnitudeBins(reinterpret_cast<const float*>(bins.data()),values.data(),int(values.size()),float(norm));
-#endif
+    // Window directly into the plan's aligned buffer, with no copy of either array.
+    const auto *bins=fft.forwardBuffer();
+    magnitudeBins(reinterpret_cast<const float*>(bins),values.data(),int(values.size()),float(norm));
     values.front()*=.5f; values.back()*=.5f;
 }
 double interpolatePeak(const Samples &mag,int k) {
@@ -163,7 +105,13 @@ void Loudness::add(const float *p,int n) {
         if(fineMoments)take=std::min(take,hz/100-int(frames%(hz/100)));
         if(ebur128_add_frames_float(state,p,take)!=EBUR128_SUCCESS)return;
         frames+=take;part+=take;n-=take;p+=take*count;
-        partPeak=std::max(partPeak,truePeak(-1,true));
+        const auto recent=truePeak(-1,true);
+        partPeak=std::max(partPeak,recent);
+        if(recent>bestPeak) {
+            bestPeak=recent;
+            peakStart=std::max<qint64>(0,frames-take-(hz<192000?32:0));
+            peakEnd=frames;
+        }
         if(fineMoments && frames%(hz/100)==0) {
             // EBU 3341 case 13 moves a short burst relative to the meter.
             // Reduce the 400 ms maximum hop to 10 ms. Accumulate K-weighted
@@ -192,7 +140,9 @@ void Loudness::drainTruePeak() {
     // interpolator delay without adding silence to any loudness measurement.
     if(state && hz<192000) {
         std::array<float,64*32> zeros{};
-        ebur128_add_frames_float(state,zeros.data(),32);
+        if(ebur128_add_frames_float(state,zeros.data(),32)==EBUR128_SUCCESS && truePeak(-1,true)>bestPeak) {
+            peakStart=std::max<qint64>(0,frames-32);peakEnd=frames;
+        }
     }
 }
 double Loudness::integrated() const {

@@ -1,17 +1,18 @@
 #include "RtpInput.h"
 #include <QtEndian>
+#include <cstring>
 
 namespace audio {
 bool RtpInput::open(const Map &source,Interrupt stop) {
     interrupted=std::move(stop);
     const QUrl url(str(source,"path"));
-    rate=integer(source,"rawRate");channels=integer(source,"rawChannels");
+    rate=integer(source,"rawRate");channels=integer(source,"rawChannels");bits=integer(source,"rawBits",16);
     auto name=url.host();
     if(name.isEmpty())name="0.0.0.0";
     if(name=="localhost")name="127.0.0.1";
     QHostAddress address(name);
-    if(address.isNull() || url.port()<=0 || rate<8000 || rate>384000 || channels<1 || channels>2) {
-        error="RTP · IP / port / L16";return false;
+    if(address.isNull() || url.port()<=0 || rate<8000 || rate>384000 || channels<1 || channels>2 || (bits!=16 && bits!=24)) {
+        error="RTP · IP / port / L16 / L24";return false;
     }
     auto group=address.isMulticast();
     const auto wildcard=address.protocol()==QAbstractSocket::IPv6Protocol?QHostAddress::AnyIPv6:QHostAddress::AnyIPv4;
@@ -31,7 +32,7 @@ bool RtpInput::acceptPacket(const QByteArray &data) {
     int type=b[1]&127;
     // PT 10/11 are static 44.1 kHz stereo/mono. Dynamic payloads
     // use the rate and channel count selected in the stream dialog.
-    if(type<96 && type!=10 && type!=11)return false;
+    if(type<96 && (packed24() || (type!=10 && type!=11)))return false;
     if((type==10 || type==11) && (rate!=44100 || channels!=(type==10?2:1)))return false;
     int header=12+4*(b[0]&15);
     if(header>length)return false;
@@ -46,7 +47,8 @@ bool RtpInput::acceptPacket(const QByteArray &data) {
         length-=padding;
     }
     int n=length-header;
-    if(n<=0 || n%(channels*2))return false;
+    const int width=bits/8;
+    if(n<=0 || n%(channels*width))return false;
     auto src=qFromBigEndian<quint32>(b+8);
     auto sequence=qFromBigEndian<quint16>(b+2);
     auto timestamp=qFromBigEndian<quint32>(b+4);
@@ -67,8 +69,16 @@ bool RtpInput::acceptPacket(const QByteArray &data) {
         ahead.clear();expected=serial;gap.invalidate();
     }
     ++stats.packets;
-    QByteArray samples(n,Qt::Uninitialized);
-    qFromBigEndian<qint16>(b+header,n/2,samples.data());
+    QByteArray samples(n/width*(packed24()?4:2),Qt::Uninitialized);
+    if(packed24()) {
+        // RFC 3190: signed, packed big-endian L24. Left-align in S32 so
+        // swresample uses the same full scale for negative and positive PCM.
+        for(int i=0;i<n/3;++i) {
+            const auto *p=b+header+i*3;
+            const quint32 word=quint32(p[0])<<24 | quint32(p[1])<<16 | quint32(p[2])<<8;
+            std::memcpy(samples.data()+4*i,&word,4);
+        }
+    } else qFromBigEndian<qint16>(b+header,n/2,samples.data());
     ahead.insert(serial,std::move(samples));silence.restart();
     return true;
 }
@@ -87,7 +97,7 @@ bool RtpInput::next() {
                 return true;
             }
         }
-        if(silence.elapsed()>12000) {error="RTP · L16 timeout";return false;}
+        if(silence.elapsed()>12000) {error=packed24()?"RTP · L24 timeout":"RTP · L16 timeout";return false;}
         if(!socket.hasPendingDatagrams() && !socket.waitForReadyRead(ahead.isEmpty()?25:4))continue;
         qint64 bytesPending=socket.pendingDatagramSize();
         if(bytesPending<0)continue;

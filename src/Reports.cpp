@@ -171,6 +171,18 @@ QString summaryHtml(const Analysis &data,bool en) {
     if(number(s,"decodeErrors")) findings<<t("解码器报告异常。","Decoder reported an incident.");
     if(findings.isEmpty()) findings<<t("未触发所列警告。","No listed warning was triggered.");
     html+="<p>"+findings.join("<br>")+"</p><p>"+t("频带边界、调性、速度和位深均为估计，不足以证明文件来源。RMS 百分位跨度取非静音 100 ms 块的 P95 − P10。DR Meter 按声道计算，使用 3 秒块次高峰与最高 20% 的正弦校准 RMS。PSR 为同一 3 秒内真峰值减短时响度。窗口不足显示为 —。","Bandwidth, key, tempo and bit estimates cannot prove source history. RMS Percentile Range uses active 100 ms blocks. DR Meter compares the second highest 3 s sample peak with the top 20% sine-calibrated RMS by channel. PSR uses true peak and loudness in each 3 s window. Incomplete measurements show —.")+"</p>";
+    if(!data.diagnostics.isEmpty()) {
+        html+="<h2>"+t("诊断与事件","Findings and events")+"</h2><p>"+t("显示前 80 条线索。响度和低频值取事件附近的分析窗。","First 80 candidates. RMS and bass values refer to analysis windows near each event.")+"</p>";
+        html+="<table><tr><th>"+t("特征","Feature")+"</th><th>"+t("起止时间","Time range")+"</th><th>"+t("读数","Value")+"</th><th>RMS dBFS</th><th>20–150 Hz dBFS</th></tr>";
+        for(const auto &event:data.diagnostics.mid(0,80)) {
+            const auto v=event.toMap();
+            auto fixed=[&](const QString &key){return v.contains(key)?QString::number(number(v,key),'f',2):QString("—");};
+            html+="<tr><td>"+str(v,en?"en":"zh").toHtmlEscaped()+"</td><td>"+timeText(number(v,"from"),true)+" – "+
+                timeText(number(v,"to"),true)+"</td><td>"+fixed("value")+" "+str(v,"unit").toHtmlEscaped()+
+                "</td><td>"+fixed("rmsDbfs")+"</td><td>"+fixed("bassDbfs")+"</td></tr>";
+        }
+        html+="</table>";
+    }
     for(auto &events:{data.clips,data.silence}) if(!events.isEmpty()) {
         html+="<h2>"+(events.first().toMap().contains("samples")?t("满幅区间","Full-scale regions"):t("静音区间","Silent regions"))+"</h2><p>";
         for(const auto &event:events.mid(0,200)) {
@@ -347,6 +359,11 @@ void Studio::exportFile(const QString &url,const QString &type,const Map &opts) 
         }));
         return;
     }
+    if(type=="lyricDraft") {
+        const auto body=str(opts,"body");
+        if(blind() || ext!="lrc" || parseDraft(body).isEmpty()) {notifyError(trText("请检查歌词与 LRC 文件名","Check lyrics and LRC filename"));return;}
+        notifySaved(path,writeBytes(path,body.toUtf8()));return;
+    }
     if(ext.isEmpty()) {
         ext=type=="project"?"auralis":type=="audio"?suffix:type=="playlist"?"m3u8":type=="library" || type=="spectrum"?"csv":"json";
         path+="."+ext;
@@ -441,8 +458,41 @@ void Studio::exportFile(const QString &url,const QString &type,const Map &opts) 
         }));
         return;
     } else if(type=="compare") payload=json(Map{{"A",slotA},{"B",slotB},{"result",lastCompare},{"trials",trialLog},{"p",binomialTail(correct,trials)},{"statistics",abxStatistics(correct,trials)}});
+    else if(type=="benchmark" && !m_benchmark.isEmpty() && !blind()) {
+        if(opts.contains("ticket") && str(opts,"ticket")!=str(m_benchmark,"ticket")) {notifyError(trText("请重新选择当前报告","Use the current report"));return;}
+        if(ext=="csv") {
+            QStringList keys=QString("rank title id codec inputRate eligible reason duration coverage alignment clockEvidence trendPpm driftLowPpm driftHighPpm offsetSamples residual nullDepth nmr weightedLsd maxNmr worstTime").split(' ');
+#ifndef AURALIS_LITE
+            keys<<"basicOdg"<<"advancedOdg";
+#endif
+            const auto reference=m_benchmark.value("reference").toMap();
+            QString text="reference,rate,metric,"+keys.join(",")+"\r\n";
+            for(const auto &item:m_benchmark.value("entries").toList()) {
+                const auto row=item.toMap();
+                QStringList cells{csvField(str(reference,"title")),str(m_benchmark,"rate"),str(m_benchmark,"metric")};
+                for(const auto &key:keys) {
+                    const auto value=row.value(key);
+                    cells.append(value.typeId()==QMetaType::QString?csvField(value.toString()):value.toString());
+                }
+                text+=cells.join(",")+"\r\n";
+            }
+            payload=utfCsv(text);
+        } else if(ext=="json")payload=json(m_benchmark);
+    }
+    else if(type=="duplicates" && !m_duplicates.isEmpty() && !blind())payload=json(m_duplicates);
     else if(type=="measure") payload=json(m_measurement);
+    else if(type=="loopback" && ext=="csv" && !blind()) {
+        auto rows=loopbackProfile(m_measurement);
+        if(rows.isEmpty()) {notifyError(trText("需要宽带双通道回环测量","Measure a broadband stereo loopback first"));return;}
+        QString text="Hz,relative_dB\r\n";
+        for(const auto &e:rows) {
+            const auto v=e.toMap();
+            text+=QString::number(number(v,"hz"),'g',12)+","+QString::number(number(v,"db"),'g',12)+"\r\n";
+        }
+        payload=text.toUtf8();
+    }
     else if(type=="nodes" && !m_nodes.isEmpty() && !blind())payload=json(nodes());
+    else if(type=="performance" && !m_performance.isEmpty() && !blind())payload=json(performance());
     else if(type=="extension" && !m_extension.isEmpty() && !blind())payload=json(m_extension);
     else if(type=="live" || type=="spectrum" || type=="meter") {
         const int ticket=integer(opts,"frame");
@@ -478,6 +528,12 @@ void Studio::exportFile(const QString &url,const QString &type,const Map &opts) 
         if(ext=="csv") {
             QString text="metric,value,unit\r\n";
             for(auto &f:fields) text+=QString(f.key)+","+valueText(d->stats,f)+","+f.unit+"\r\n";
+            text+="\r\nkind,from_s,to_s,value,unit,rms_dBFS,bass_dBFS,correlation\r\n";
+            for(const auto &v:d->diagnostics) {
+                const auto row=v.toMap();
+                text+=str(row,"kind")+","+str(row,"from")+","+str(row,"to")+","+str(row,"value")+","+str(row,"unit")+","+
+                    str(row,"rmsDbfs")+","+str(row,"bassDbfs")+","+str(row,"correlation")+"\r\n";
+            }
             text+="\r\nfrequency_Hz,spectrum_dBFS,psd_dBFS_Hz,left_dBFS,right_dBFS\r\n";
             for(int k=0;k<int(d->spectrum.size());++k) text+=real(double(k)*d->rate/d->n)+","+real(d->spectrum[k])+","+real(d->psd[k])+","+real(d->left[k])+","+real(d->right[k])+"\r\n";
             payload=utfCsv(text);

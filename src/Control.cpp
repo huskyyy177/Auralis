@@ -1,4 +1,5 @@
 #include "Control.h"
+#include "DspAutomation.h"
 #include "../mcp/Tools.h"
 #include "Vst.h"
 #include "Encoder.h"
@@ -280,9 +281,11 @@ Map Control::report(const Map &p) const {
         result["ticket"]=data->ticket;
         if(data->scales)result["scalesTicket"]=data->scales->ticket;
         result["id"]=str(data->track,"id");result["options"]=data->options;
-        result.insert(Map{{"silence",data->silence},{"clips",data->clips},{"chords",data->chords},
+        result.insert(Map{{"diagnostics",data->diagnostics},{"silence",data->silence},{"clips",data->clips},{"chords",data->chords},
             {"beats",data->beats},{"sections",data->sections},{"onsets",data->onsets},{"scales",bool(data->scales)}});
     } else if(source=="batch")result=latestBatch;
+    else if(source=="duplicates")result=s.duplicates();
+    else if(source=="benchmark")result=s.benchmark();
     else if(source=="measure")result=s.measurement();
     else if(source=="compare") {
         result=s.lastCompare;
@@ -290,6 +293,11 @@ Map Control::report(const Map &p) const {
             auto metrics=result["perception"].toMap();
             result["masking"]=metrics.take("bands");
             result["perception"]=metrics;
+        }
+        if(result.contains("peaqAdvanced")) {
+            auto advanced=result["peaqAdvanced"].toMap();
+            result["peaqAdvancedMovs"]=advanced.take("movs");
+            result["peaqAdvanced"]=advanced;
         }
         if(result.contains("peaq")) {
             auto metrics=result["peaq"].toMap();
@@ -301,6 +309,7 @@ Map Control::report(const Map &p) const {
     else if(source=="markers")result={{"markers",s.markers()},{"ticket",lastTicket.value("markers")}};
     else if(source=="live")result=s.meters();
     else if(source=="nodes")result=s.nodes();
+    else if(source=="performance")result=s.performance();
     else if(source=="extension")result=s.extension();
     if(result.isEmpty())return fail("No result for this source yet");
     if(!ticket.isEmpty() && ticket!=str(result,"ticket") && !(source=="track" && ticket==str(result,"scalesTicket")))return fail("This ticket does not match the current result");
@@ -387,15 +396,18 @@ Map Control::series(const Map &p) const {
         const QMap<QString,const Samples*> arrays{{"spectrum",&r->spectrum},{"psd",&r->psd},{"left",&r->left},{"right",&r->right},
             {"histogram",&r->histogram},{"cepstrum",&r->cepstrum},{"autocorr",&r->autocorr},{"crosscorr",&r->crosscorr},
             {"bands",&r->bands},{"rms",&r->rms},{"peak",&r->peak},{"moment",&r->moment},{"shortTerm",&r->shortTerm},
+            {"stereoCorr",&r->stereoCorr},{"stereoWidth",&r->stereoWidth},{"phaseBins",&r->phaseBins},
+            {"bass",&r->bass},{"midrange",&r->midrange},{"treble",&r->treble},{"flatnessHistory",&r->flatnessHistory},
             {"psr",&r->psr},{"centroid",&r->centroid},{"flux",&r->flux},{"pitch",&r->pitch},{"chroma",&r->chroma},{"mfcc",&r->mfcc}};
         samples=arrays.value(key);
         if(key=="wave") {
             meta["strideFrames"]=r->stride;meta["columns"]=QStringList{"minL","maxL","minR","maxR"};
             return page(p,r->wave.size(),[&](int i){auto &v=r->wave[i];return QVariant(List{v.loL,v.hiL,v.loR,v.hiR});},meta);
         }
-        if(key=="heat" || key=="mel" || key=="cqt" || key=="morlet") {
+        if(key=="heat" || key=="multi" || key=="mel" || key=="cqt" || key=="morlet") {
             if((key=="cqt" || key=="morlet") && !r->scales)return fail("Run analyze(scope=scales) first");
-            const auto &image=key=="heat"?r->heat:key=="mel"?r->mel:key=="cqt"?r->scales->cqt:r->scales->morlet;
+            if(key=="multi"){meta.remove("fft");meta["windows"]=r->stats.value("multiWindows");meta["crossoversHz"]=r->stats.value("multiCrossoverHz");}
+            const auto &image=key=="multi"?r->multi:key=="heat"?r->heat:key=="mel"?r->mel:key=="cqt"?r->scales->cqt:r->scales->morlet;
             int column=integer(p,"column");
             if(image.isNull() || column>=image.width())return fail("No such time column");
             meta["columns"]=image.width();meta["column"]=column;meta["order"]="low to high";
@@ -405,7 +417,7 @@ Map Control::series(const Map &p) const {
             return page(p,image.height(),[&](int i){
                 auto row=image.constScanLine(image.height()-1-i);
                 const double level=image.depth()==16?reinterpret_cast<const quint16*>(row)[column]/65535.:row[column]/255.;
-                const double f=key=="heat"?40.*std::expm1(std::log1p(r->rate/80.)*i/(image.height()-1)):
+                const double f=(key=="heat" || key=="multi")?40.*std::expm1(std::log1p(r->rate/80.)*i/(image.height()-1)):
                     key=="mel"?700.*std::expm1(std::log1p(r->rate/1400.)*(i+1)/(image.height()+1)):
                     ScaleImages::base*std::exp2(double(i)/ScaleImages::bins);
                 return Map{{"hz",f},{"db",144.*(level-1.)}};
@@ -418,6 +430,15 @@ Map Control::series(const Map &p) const {
         meta["stepHz"]=hz/std::max(1.,number(meta,"fft"));meta["unit"]=key=="psd"?"dBFS/Hz":"dBFS";
     } else if(src=="live") {
         meta["unit"]=key=="wave"?"FS":key=="octaves"?"dBFS":"Hz";
+    } else if(key=="phaseBins") {
+        meta["stepDegrees"]=5.;meta["firstDegrees"]=-177.5;meta["unit"]="percent of cross-spectrum magnitude, R minus L";
+    } else if(QStringList{"bass","midrange","treble","flatnessHistory","stereoWidth","stereoCorr"}.contains(key)) {
+        auto r=src=="selection"?s.regionData():s.offlineData();
+        meta["stepSeconds"]=r->stats.value(key.startsWith("stereo")?"rmsHop":"activityHop");
+        meta["unit"]=key=="stereoWidth"?"percent":key=="stereoCorr" || key=="flatnessHistory"?"ratio":"dBFS";
+        if(key=="bass")meta["bandHz"]=List{20,150};
+        if(key=="midrange")meta["bandHz"]=List{150,4000};
+        if(key=="treble")meta["bandHz"]=List{4000,std::min(20000.,hz*.5)};
     } else if(QStringList{"rms","peak","moment","shortTerm","psr","pitch"}.contains(key)) {
         auto r=src=="selection"?s.regionData():s.offlineData();
         meta["stepSeconds"]=r->stats.value("rmsHop");
@@ -482,17 +503,21 @@ Map Control::exportData(const Map &p) {
     auto src=str(p,"source"),ticket=str(p,"ticket");
     const bool paired=src=="residual" || src=="alignedA" || src=="alignedB";
     const bool aiSource=src=="voice" || src=="notes" || src=="speech";
-    auto format=str(p,"format",src=="audio" || paired || src=="impulse" || src=="sweep"?"wav":src=="notes" || src=="voice"?"csv":src=="speech"?"srt":"json");
+    auto format=str(p,"format",src=="audio" || paired || src=="impulse" || src=="sweep"?"wav":src=="loopback" || src=="notes" || src=="voice"?"csv":src=="speech"?"srt":"json");
     auto ext=src=="audio"?Encoder::extension(format):format;
     const QMap<QString,QStringList> allowed{
         {"track",{"csv","json","pdf","html","svg"}},{"selection",{"csv","json","pdf","html","svg"}},
         {"audio",{"wav","flac","alac","aac","mp3","opus","vorbis"}},{"speech",{"txt","srt","lrc","vtt"}},
         {"voice",{"csv"}},{"notes",{"mid","csv"}},{"compare",{"json"}},{"measure",{"json"}},{"live",{"json","csv"}},
-        {"markers",{"json","csv","html","pdf"}},{"batch",{"json","csv","html","pdf"}},{"nodes",{"json"}},{"extension",{"json"}},
+        {"duplicates",{"json"}},{"benchmark",{"json","csv"}},{"markers",{"json","csv","html","pdf"}},{"batch",{"json","csv","html","pdf"}},{"nodes",{"json"}},{"performance",{"json"}},{"loopback",{"csv"}},{"extension",{"json"}},
         {"alignedA",{"wav"}},{"alignedB",{"wav"}},{"residual",{"wav"}},{"impulse",{"wav"}},{"sweep",{"wav"}}};
     if(ext.isEmpty() || !allowed.value(src).contains(format))return fail("Format unavailable for that source");
     if(src=="audio" && (isLive(s.current()) || s.current().isEmpty()))return fail("Select a local track first");
+    if(src=="duplicates" && s.duplicates().isEmpty())return fail("Run auralis_duplicates first");
+    if(src=="benchmark" && s.benchmark().isEmpty())return fail("Run auralis_benchmark first");
     if(src=="batch" && latestBatch.isEmpty())return fail("Use auralis_analyze(scope=batch) first");
+    if(src=="loopback" && !flag(s.measurement(),"loopbackReady"))return fail("Measure a broadband stereo loopback first");
+    if(src=="performance" && s.performance().isEmpty())return fail("Enable profiling while playing audio");
     if(src=="measure" && s.measurement().isEmpty())return fail("No measurement yet");
     if(src=="compare" && s.compare().value("result").toMap().isEmpty())return fail("No comparison yet");
     if(paired && !s.diff)return fail("Run auralis_compare to export aligned audio");
@@ -500,7 +525,7 @@ Map Control::exportData(const Map &p) {
     if(src!="audio" && (p.contains("selection") || p.contains("dsp") || p.contains("rate")))return fail("selection, dsp and rate apply only to source=audio");
     if(!aiSource && p.contains("ticket")) {
         if(src=="audio" || src=="live" || ticket.isEmpty())return fail("This export requires no ticket");
-        auto check=report({{"source",paired?QString("compare"):src=="impulse"?QString("measure"):src},{"ticket",ticket}});
+        auto check=report({{"source",paired?QString("compare"):(src=="loopback" || src=="impulse")?QString("measure"):src},{"ticket",ticket}});
         if(check.contains("error"))return check;
     }
     if(!QDir().mkpath(exportRoot()))return fail("Cannot create the export folder");
@@ -590,11 +615,11 @@ Map Control::execute(const QString &op,const Map &p) {
         auto view=str(p,"page");
         const auto detail=str(p,"detail");
         static const QMap<QString,QStringList> choices{
-            {"quality",QString("overview signal channels music events dynamics spatial matrix extensions").split(' ')},
-            {"offline",QString("heat mel long psd loudnessTimeline energy autocorr crosscorr cepstrum distribution bands flux contour pitchTrack chroma mfcc similarity cqt morlet psrTimeline").split(' ')},
+            {"quality",QString("overview signal channels music events dynamics spatial matrix extensions diagnostics").split(' ')},
+            {"offline",QString("heat mel long psd loudnessTimeline energy autocorr crosscorr cepstrum distribution bands flux contour pitchTrack chroma mfcc similarity cqt morlet psrTimeline multi stereoCorr stereoWidth phaseBins activity").split(' ')},
             {"ai",QString("terms similar separate notes voice speech tags queue").split(' ')},
-            {"dsp",dspOrder()+QStringList{"nodes"}},
-            {"compare",QString("wave spectrum heat null drift phase groupDelay residual coherence masking gain peaq timeline thirdOctaves").split(' ')},
+            {"dsp",dspOrder()+QStringList{"nodes","performance","envelopes"}},
+            {"compare",QString("wave spectrum heat null drift phase groupDelay residual coherence masking gain peaq timeline thirdOctaves clockIntervals maskTimeline benchmark").split(' ')},
             {"measurement",QString("db phase delay excessPhase excessDelay decay metrics octaves waterfall resonances modes eqPreview eqBands").split(' ')}};
         if(!detail.isEmpty() && !choices.value(view).contains(detail))return fail("Unknown panel. Available choices: "+choices.value(view).join(", "));
         emit showView(view,detail);
@@ -675,11 +700,12 @@ Map Control::execute(const QString &op,const Map &p) {
         if(p.contains("refineLength"))s.refine(time,number(p,"refineLength"));
         auto info=s.inspect(time,f);info["detailStep"]=s.detailStep();return info;
     }
-    if((op=="sweep" || op=="measure") && (p.contains("micPath") || p.contains("micCurve"))) {
-        if(!flag(access,"import"))return fail("Enable local import before using microphone calibration");
-        if(!localCurve(str(p,"micPath")))return fail("Expected a local microphone calibration path in Hz and dB");
+    if(op=="sweep" || op=="measure")for(const auto &prefix:QStringList{"mic","interface"}) {
+        if(!p.contains(prefix+"Path") && !p.contains(prefix+"Curve"))continue;
+        if(!flag(access,"import"))return fail("Enable local import before using calibration files");
+        if(!localCurve(str(p,prefix+"Path")))return fail("Expected a local calibration path in Hz and dB");
         if(op=="measure" && (str(p,"method")=="tone" || str(p,"method")=="dual"))
-            return fail("Microphone calibration applies only to frequency responses");
+            return fail("Magnitude calibration applies only to frequency responses");
     }
     if(op=="sweep") {
         auto plan=s.sweepInfo(p);
@@ -698,6 +724,36 @@ Map Control::execute(const QString &op,const Map &p) {
         }
         options["type"]=6;
         s.measure(options);
+        return started(s.job());
+    }
+    if(op=="diagnose") {
+        if(!s.offlineData())return fail("Analyze the current track first");
+        const auto ticket=str(p,"ticket");
+        if(!ticket.isEmpty() && ticket!=s.offlineData()->ticket)return fail("Analysis ticket mismatch");
+        auto result=s.diagnoseAudio(str(p,"query"),flag(p,"models",true)?ai.evidence(s.id()):Map{});
+        if(result.isEmpty())return fail("No matching current analysis");
+        return compactReport(p,result);
+    }
+    if(op=="duplicates") {
+        if(flag(s.job(),"active"))return busy;
+        if(!importing.isEmpty())return fail("Wait for import completion first");
+        auto ids=p.value("ids").toStringList();ids.removeDuplicates();
+        if(ids.size()<2)return fail("Choose distinct library IDs");
+        for(const auto &id:ids)if(!isFile(s.library()->entry(id)))return fail("Unknown local track");
+        s.runDuplicates(ids,{{"minimum",p.value("minimum",.84)}});
+        return started(s.job());
+    }
+    if(op=="benchmark") {
+        if(flag(s.job(),"active"))return busy;
+        if(!importing.isEmpty())return fail("Wait for import completion first");
+        auto ids=p.value("ids").toStringList();ids.removeDuplicates();
+        if(ids.size()<2)return fail("Choose a reference followed by at least one distinct version");
+        for(const auto &id:ids) {
+            const auto v=s.library()->entry(id);
+            if(!isFile(v) || flag(v,"missing"))return fail("Expected available library IDs");
+        }
+        auto opts=p;opts.remove("ids");
+        s.runBenchmark(ids,opts);
         return started(s.job());
     }
     if(op=="analyze" || op=="measure" || op=="compare") {
@@ -754,8 +810,9 @@ Map Control::execute(const QString &op,const Map &p) {
             s.setting("tap",3+index);
         }
         for(auto key:{"tap","fft","window","channel","average","smooth"})if(p.contains(key))s.setting(key,p[key]);
+        if(p.contains("profile") || flag(p,"resetProfile"))s.profile(flag(p,"profile",s.profiling()),flag(p,"resetProfile"));
         if(flag(p,"reset"))s.resetMeters();
-        return {{"settings",takeKeys(s.prefs(),{"tap","tapNode","fft","window","channel","average","smooth"})},{"meters",s.meters()}};
+        return {{"profiling",s.profiling()},{"settings",takeKeys(s.prefs(),{"tap","tapNode","fft","window","channel","average","smooth"})},{"meters",s.meters()}};
     }
     if(op=="capture") {
         if(action=="devices")return {{"inputs",s.inputs()},{"outputs",s.outputs()}};
@@ -786,6 +843,7 @@ Map Control::execute(const QString &op,const Map &p) {
         if(!importing.isEmpty())return fail("Wait for import completion first");
         const auto available=QStringList{"source","output"}+s.nodeKeys();
         for(const auto &key:p.value("nodes").toStringList())if(!available.contains(key))return fail("Inactive node: "+key);
+        for(const auto &key:{"pairA","pairB"})if(p.contains(key) && !available.contains(str(p,key)))return fail("Inactive comparison node");
         s.runNodes(p);
         return started(s.job());
     }
@@ -804,6 +862,17 @@ Map Control::execute(const QString &op,const Map &p) {
                 const auto k=it.key();const auto &v=it.value();
                 if(!config.contains(k) || QStringList{"effects","automation","vstParams","impulse"}.contains(k))return fail("Not an editable field: "+k);
                 if(k=="vst" && v.toBool() && !s.vstReady())return fail("Enable a trusted effect locally first");
+                if(k=="envelopes") {
+                    const auto change=v.toMap();
+                    if(change.isEmpty())return fail("Specify lanes as {parameter: [{time,value}, ...]}, or [] to clear a lane");
+                    auto curves=config.value(k).toMap();
+                    for(auto it=change.cbegin();it!=change.cend();++it) {
+                        List clean;
+                        if(!automation::canonical(it.key(),it.value(),clean))return fail("Unknown lane, invalid point or out of range: "+it.key());
+                        if(clean.isEmpty())curves.remove(it.key());else curves[it.key()]=clean;
+                    }
+                    config[k]=curves;continue;
+                }
                 if(k=="gains" || k=="peaks" || k=="order") {
                     if(v.typeId()!=QMetaType::QVariantList || v.toList().size()>32)return fail("Invalid DSP array");
                     if(k=="order")for(auto entry:v.toList())if(!dspOrder().contains(entry.toString()))return fail("Unknown DSP module");
@@ -816,6 +885,7 @@ Map Control::execute(const QString &op,const Map &p) {
         }
         auto result=s.dsp();
         for(auto k:{"effects","impulse","vstParams","automation"})result.remove(k);
+        result["envelopeParams"]=s.envelopeParams();
         result["latencySamples"]=s.device().value("pluginLatency");result["activeNodes"]=s.nodeKeys();return result;
     }
     if(op=="correction") {

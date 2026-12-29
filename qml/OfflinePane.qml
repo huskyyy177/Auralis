@@ -17,7 +17,7 @@ Item {
     readonly property bool hasBand:!!(App.prefs.low || App.prefs.high)
     readonly property bool timeDetail:kind==="heat" && span<.995 && !!App.report.frames && span*App.report.frames<=3145728
     readonly property string kind:Ui.offlineKinds[kindIndex]
-    readonly property bool linked:["heat","mel","cqt","morlet","loudnessTimeline","psrTimeline","energy","flux","contour","pitchTrack"].includes(kind)
+    readonly property bool linked:["heat","mel","cqt","morlet","loudnessTimeline","psrTimeline","energy","flux","contour","pitchTrack","multi","stereoCorr","stereoWidth","activity"].includes(kind)
     readonly property bool multiscale:kind==="cqt" || kind==="morlet"
     function request(){if(multiscale && App.report.frames && !App.job.active)App.requestScales()}
     Connections {target:App;function onReportChanged(){Qt.callLater(work.request);if(work.span<.995)fetch.restart()}}
@@ -138,10 +138,10 @@ Item {
                             tip:Ui.t("恢复全部频率","Restore full band")
                             onClicked:App.selectBand(0,0)
                         }
-                        Txt {visible:!work.compact && !(work.kind==="heat" && work.hasBand && work.width<930);text:work.timeDetail && App.detailStep>0?"STFT  ·  "+Ui.fmt(App.detailStep*1000,2)+" ms  ·  16 bit":work.multiscale?"27.5 Hz  ·  24 / oct":App.prefs.analysisFft+"  ·  "+Ui.windows[App.prefs.analysisWindow]+"  ·  "+Ui.fmt(work.d.hopMs,1)+" ms";size:10;color:Ui.muted;numeric:true}
+                        Txt {visible:!work.compact && !(work.kind==="heat" && work.hasBand && work.width<930);text:work.timeDetail && App.detailStep>0?"STFT  ·  "+Ui.fmt(App.detailStep*1000,2)+" ms  ·  16 bit":work.multiscale?"27.5 Hz  ·  24 / oct":work.kind==="multi"?(work.d.multiWindows||[]).join(" / ")+" · Hann":work.kind==="activity"?"20–150  /  150–4k  /  4k–20k Hz":work.kind==="phaseBins"?"R − L  ·  5°":work.kind.startsWith("stereo")?"L / R   ·   "+Ui.fmt((work.d.rmsHop||.1)*1000,0)+" ms":App.prefs.analysisFft+"  ·  "+Ui.windows[App.prefs.analysisWindow]+"  ·  "+Ui.fmt(work.d.hopMs,1)+" ms";size:10;color:Ui.muted;numeric:true}
                         Btn {visible:work.multiscale && !detail.available && !App.job.active && !!work.d.frames;text:Ui.t("计算","Compute");onClicked:work.request()}
                         Choice {
-                            visible:work.kindIndex<=1 || work.kind==="similarity" || work.multiscale;Layout.preferredWidth:111;flat:true
+                            visible:work.kindIndex<=1 || work.kind==="multi" || work.kind==="similarity" || work.multiscale;Layout.preferredWidth:111;flat:true
                             model:Ui.palettes;selectedIndex:App.prefs.palette;onActivated:i=>App.setting("palette",i)
                         }
                         Btn {glyph:"camera";iconSize:14;flat:true;implicitWidth:26;implicitHeight:26;onClicked:Ui.shell.snapshot(bottom)}

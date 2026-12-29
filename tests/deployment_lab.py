@@ -35,7 +35,7 @@ desktop = json.loads(config("--config", "json"))["mcpServers"]["auralis"]
 assert standalone == {"command": str(exe), "args": ["--standalone"]}
 assert desktop == {"command": str(exe), "args": []}
 tools = json.loads(config("--tools"))
-assert len({x["name"] for x in tools}) == len(tools) == 28
+assert len({x["name"] for x in tools}) == len(tools) == 31
 record = dict(configs=[standalone, desktop], tools=len(tools))
 print(record, flush=True)
 with Client(exe, work, standalone=True) as client:

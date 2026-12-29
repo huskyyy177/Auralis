@@ -70,15 +70,14 @@ Map companionInfo(const QFileInfo &media,const CompanionIndex *files=nullptr);
 Map probeFile(const QString &path, QString *error = nullptr, Interrupt stop = {},const CompanionIndex *files=nullptr);
 List expandSource(const QString &file, QStringList &errors, Interrupt stop = {}, int depth=0,const CompanionIndex *files=nullptr);
 Map toneTrack(const Map &parameters={});
-Map streamTrack(const QString &address, int rawRate=0, int channels=2);
+Map streamTrack(const QString &address, int rawRate=0, int channels=2,int rawBits=16);
 Map captureTrack(const QString &device, bool loopback, const QString &name);
 QImage coverImage(const QString &path, int size=512, int index=0);
 constexpr int metadataSchema=2;
 void supplementTags(const QString &path,Map &track);
 QByteArray pictureBytes(const Map &track);
 Map describePicture(const Map &track);
-List readLyrics(const Map &track,const QString &manual={});
-QString lyricCompanion(const Map &track);
+List readLyrics(const Map &track,const QString &manual={},QString *source=nullptr);
 bool writeTags(const QString &path, const Map &fields, QString &error);
 QStringList signalNames(bool english);
 

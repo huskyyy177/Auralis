@@ -38,15 +38,16 @@ Map toneTrack(const Map &parameters) {
         {"artist","Auralis Lab"},{"format","PCM"},{"codec","PCM F32"},{"rate",rate},{"bits",32},{"channels",2},
         {"duration",p["seconds"]},{"kbps",rate*64/1000},{"path",QString("signal://%1").arg(kind)}};
 }
-Map streamTrack(const QString &address,int rawRate,int channels) {
+Map streamTrack(const QString &address,int rawRate,int channels,int rawBits) {
     QUrl u(address);
     if(!u.isValid() || !QStringList{"http","https","tcp","udp","rtp","icecast"}.contains(u.scheme())) return {};
+    if(rawBits!=16 && (rawBits!=24 || u.scheme()!="rtp" || !rawRate))return {};
     if(rawRate && (rawRate<8000 || rawRate>384000 || (channels!=1 && channels!=2)))return {};
     Map source{{"type","stream"},{"id",newId()},{"path",address},{"title",u.host().isEmpty()?u.scheme().toUpper():u.host()},
             {"format",u.scheme().toUpper()},{"rawRate",rawRate},{"rawChannels",channels},{"duration",0.}};
     if(rawRate) {
-        source["rate"]=rawRate;source["channels"]=channels;source["bits"]=16;
-        source["codec"]=u.scheme()=="rtp"?"RTP · L16":"PCM · S16LE";
+        source["rate"]=rawRate;source["channels"]=channels;source["bits"]=rawBits;source["rawBits"]=rawBits;
+        source["codec"]=u.scheme()=="rtp"?(rawBits==24?"RTP · L24":"RTP · L16"):"PCM · S16LE";
     }
     return source;
 }
@@ -192,9 +193,7 @@ QFileInfo findCompanion(const QString &prefix,std::initializer_list<const char*>
     }
     return {};
 }
-QFileInfo lyricFile(const QFileInfo &file,const CompanionIndex *files) {
-    return findCompanion(file.absolutePath()+"/"+file.completeBaseName(),{".lrc",".srt",".vtt"},files);
-}
+constexpr const char *lyricSuffixes[]={".ttml",".yrc",".lrc",".srt",".vtt"};
 QString fileVersion(const QFileInfo &file) {
     return QString::number(file.lastModified().toMSecsSinceEpoch())+"-"+QString::number(file.size());
 }
@@ -202,12 +201,15 @@ QString fileVersion(const QFileInfo &file) {
 Map companionInfo(const QFileInfo &file,const CompanionIndex *files) {
     Map info;
     if(files && files->isEmpty())return info;
-    auto lyric=lyricFile(file,files);
-    if(!lyric.filePath().isEmpty()) {
-        info["sidecar"]=lyric.fileName();
-        info["sidecarVersion"]=fileVersion(lyric);
-    }
     const auto dir=file.absolutePath()+"/";
+    QStringList versions;
+    for(auto suffix:lyricSuffixes) {
+        const auto lyric=findCompanion(dir+file.completeBaseName(),{suffix},files);
+        if(lyric.filePath().isEmpty())continue;
+        if(versions.isEmpty())info["sidecar"]=lyric.fileName();
+        versions.append(suffix+fileVersion(lyric));
+    }
+    if(!versions.isEmpty())info["sidecarVersion"]=versions.join('|');
     for(const auto &base:{file.completeBaseName(),QString("cover"),QString("folder"),QString("front")}) {
         auto cover=findCompanion(dir+base,{".jpg",".png",".jpeg",".webp",".bmp"},files);
         if(cover.filePath().isEmpty())continue;
@@ -217,21 +219,16 @@ Map companionInfo(const QFileInfo &file,const CompanionIndex *files) {
     }
     return info;
 }
-QString lyricCompanion(const Map &track) {
-    const QFileInfo file(str(track,"path"));
-    return file.filePath().isEmpty()?QString{}:lyricFile(file,nullptr).filePath();
-}
-List readLyrics(const Map &track,const QString &manual) {
-    QString raw=manual;
-    if(raw.isEmpty()) {
-        if(auto source=lyricCompanion(track);!source.isEmpty())raw=textFile(source);
-        if(raw.trimmed().isEmpty())raw=str(track,"lyrics");
-    }
-    if(raw.trimmed().isEmpty())return {};
+List structuredLyrics(const QString &source,double begin,double duration,bool &recognized);
+static List parseLyrics(const Map &track,QString raw,bool manual,bool structuredOnly=false) {
+    if(raw.trimmed().isEmpty() || raw.contains(QChar::Null))return {};
     raw.replace("\r\n","\n").replace('\r','\n');
-    const double begin=manual.isEmpty()?number(track,"offset"):0.;
+    const double begin=manual?0.:number(track,"offset");
+    bool recognized=false;
+    const auto structured=structuredLyrics(raw,begin,!manual && flag(track,"cue")?number(track,"duration"):1.e12,recognized);
+    if(recognized || structuredOnly)return structured;
     const auto inRange=[&](double t){
-        return !manual.isEmpty() || !flag(track,"cue") || (t>=0 && t<number(track,"duration"));
+        return manual || !flag(track,"cue") || (t>=0 && t<number(track,"duration"));
     };
     static const QRegularExpression stamp(R"(^(?:(\d+):)?(\d{1,3}):(\d{2})[,.](\d{1,3})\s+-->\s+(?:(\d+):)?(\d{1,3}):(\d{2})[,.](\d{1,3}))");
     static const QRegularExpression markup(R"(<[^>]{1,120}>)");
@@ -256,33 +253,107 @@ List readLyrics(const Map &track,const QString &manual) {
         }
     }
     static const QRegularExpression lineTime(R"(\[(\d+):(\d+(?:[.:]\d+)?)\])");
-    static const QRegularExpression wordTime(R"(<(\d+):(\d+(?:\.\d+)?)>)");
-    static const QRegularExpression offset(R"(\[offset:([+-]?\d+)\])",QRegularExpression::CaseInsensitiveOption);
-    double shift=offset.match(raw).captured(1).toInt()/1000.-begin;
-    List lines;
+    static const QRegularExpression wordTime(R"(<(\d+):(\d+(?:[.:]\d+)?)>)");
+    static const QRegularExpression offset(R"(\[offset:\s*([+-]?\d+)\s*\])",QRegularExpression::CaseInsensitiveOption);
     static const QRegularExpression metadata(R"(^\[(ar|ti|al|by|au|la|re|ve|offset|length|tool|kana|id|language|artist|title|album):.*\]$)",QRegularExpression::CaseInsensitiveOption);
+    const double shift=offset.match(raw).captured(1).toInt()/1000.-begin;
+    auto time=[&](const QRegularExpressionMatch &m) {
+        return 60.*m.captured(1).toInt()+m.captured(2).replace(':','.').toDouble()+shift;
+    };
+    List timed,untimed;
+    int wordBudget=160000;
+    qsizetype textBudget=4*1024*1024;
     for(const auto &line:raw.split('\n')) {
-        if(lines.size()>=40000)break;
+        if(timed.size()+untimed.size()>=40000 || textBudget<=0)break;
         const QString plain=QString(line).remove(lineTime).trimmed();
-        if(plain.isEmpty()) continue;
         auto matches=lineTime.globalMatch(line);
-        if(!matches.hasNext() && !metadata.match(plain).hasMatch()) lines.append(Map{{"time",-1.},{"text",plain}});
-        while(matches.hasNext() && lines.size()<40000) {
-            auto m=matches.next();
-            double sec=60*m.captured(1).toInt()+m.captured(2).replace(':','.').toDouble()+shift;
-            if(!inRange(sec)) continue;
-            List words;
-            auto wm=wordTime.globalMatch(plain);
-            while(wm.hasNext()) {
-                auto w=wm.next();
-                words.append(Map{{"time",w.captured(1).toDouble()*60.+w.captured(2).toDouble()+shift},
-                    {"text",plain.mid(w.capturedEnd(),wm.hasNext()?wm.peekNext().capturedStart()-w.capturedEnd():-1)}});
+        if(!matches.hasNext()) {
+            if(!plain.isEmpty() && !metadata.match(plain).hasMatch())untimed.append(Map{{"time",-1.},{"text",plain}});
+            continue;
+        }
+        const double first=time(matches.peekNext());
+        QString text=QString(plain).remove(wordTime);
+        while(matches.hasNext() && timed.size()<40000 && textBudget>0) {
+            double sec=time(matches.next());
+            if(!inRange(sec))continue;
+            textBudget-=text.size();
+            Map row{{"time",std::max(0.,sec)},{"text",text}};
+            if(wordBudget>0 && plain.contains('<')) {
+                // In repeated choruses enhanced LRC word stamps are relative to the first line tag.
+                auto wm=wordTime.globalMatch(plain);
+                List words;
+                if(wm.hasNext() && wm.peekNext().capturedStart()>0)
+                    words.append(Map{{"time",sec},{"text",plain.left(wm.peekNext().capturedStart())}});
+                double previous=sec;
+                while(wm.hasNext() && wordBudget>0) {
+                    const auto w=wm.next();
+                    const auto at=std::max(previous,time(w)-first+sec);
+                    previous=at;
+                    auto token=plain.mid(w.capturedEnd(),wm.hasNext()?wm.peekNext().capturedStart()-w.capturedEnd():-1);
+                    if(!token.isEmpty())words.append(Map{{"time",at},{"text",token}});
+                    else if(!wm.hasNext() && at>sec)row["end"]=at;
+                    --wordBudget;
+                }
+                if(!words.isEmpty() && !wm.hasNext())row["words"]=words;
             }
-            lines.append(Map{{"time",std::max(0.,sec)},{"text",QString(plain).remove(wordTime)},{"words",words}});
+            timed.append(row);
         }
     }
-    std::stable_sort(lines.begin(),lines.end(),[](const QVariant &a,const QVariant &b){return number(a.toMap(),"time")<number(b.toMap(),"time");});
+    std::stable_sort(timed.begin(),timed.end(),[](const QVariant &a,const QVariant &b){return number(a.toMap(),"time")<number(b.toMap(),"time");});
+    // Group translations without advancing twice at the same instant. An empty
+    // timestamp marks a musical break and does not create a selectable blank line.
+    List lines=untimed;
+    for(const auto &v:std::as_const(timed)) {
+        auto row=v.toMap();
+        const auto at=number(row,"time");
+        auto last=lines.isEmpty()?Map{}:lines.back().toMap();
+        if(number(last,"time",-1.)>=0.) {
+            if(std::abs(at-number(last,"time"))<.0005) {
+                const auto second=str(row,"text").trimmed();
+                if(!second.isEmpty() && second!=str(last,"text").trimmed() && str(last,"translation").size()<4096) {
+                    if(!last.contains("words") && row.contains("words"))std::swap(row,last);
+                    const auto old=str(last,"translation");
+                    last["translation"]=old.isEmpty()?str(row,"text"):old+"\n"+str(row,"text");
+                    lines.back()=last;
+                }
+                continue;
+            }
+            if(str(row,"text").trimmed().isEmpty() || last.contains("words") || number(last,"end")>at) {
+                last["end"]=std::min(at,number(last,"end",at));
+                lines.back()=last;
+            }
+        }
+        if(!str(row,"text").trimmed().isEmpty())lines.append(row);
+    }
     return lines;
+}
+
+List readLyrics(const Map &track,const QString &manual,QString *source) {
+    if(source)source->clear();
+    if(!manual.isEmpty()) {
+        if(source)*source=str(track,"lyricName");
+        return parseLyrics(track,manual,true);
+    }
+    const QFileInfo file(str(track,"path"));
+    List plain;
+    QString plainName;
+    if(!file.filePath().isEmpty())for(auto suffix:lyricSuffixes) {
+        const QFileInfo candidate(file.absolutePath()+"/"+file.completeBaseName()+suffix);
+        if(!candidate.isFile() || candidate.size()>8*1024*1024)continue;
+        const auto ext=candidate.suffix().toLower();
+        auto lines=parseLyrics(track,textFile(candidate.filePath()),false,ext=="ttml" || ext=="yrc");
+        if(lines.isEmpty())continue;
+        if(number(lines.last().toMap(),"time",-1.)>=0.) {
+            if(source)*source=candidate.fileName();
+            return lines;
+        }
+        if(ext=="lrc"){plain=std::move(lines);plainName=candidate.fileName();}
+    }
+    if(!plain.isEmpty()) {
+        if(source)*source=plainName;
+        return plain;
+    }
+    return parseLyrics(track,str(track,"lyrics"),false);
 }
 
 bool writeTags(const QString &path,const Map &fields,QString &error) {

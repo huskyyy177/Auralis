@@ -6,8 +6,9 @@ import Auralis
 Box {
     id:library
     readonly property var groupKeys:["","artist","album","genre","date","composer","publisher","folder","format"]
-    readonly property var sortKeys:["added","title","artist","album","date","format","duration","rating","plays","lufs","rmsPercentileRange","bpm","drMeter","lra","plr","psr"]
-    readonly property bool showingSearch:saved.opened
+    readonly property var sortKeys:["added","title","artist","album","date","format","duration","rating","plays","lufs","rmsPercentileRange","bpm","drMeter","lra","plr","psr","discOrder"]
+    readonly property bool showingSearch:saved.opened || duplicates.opened
+    DuplicateSheet {id:duplicates}
     readonly property bool small:width<780
     readonly property bool narrow:width<650
     property int view:App.layouts["0"]?.view||0
@@ -102,6 +103,17 @@ Box {
     }
     Component.onCompleted:restoreView()
     Connections {target:Ui.shell;function onSyncLayout(){if(Ui.shell.page===0)library.restoreView()}}
+    component PlayCoverButton:Btn {
+        required property string uid
+        property bool small:false
+        glyph:"play";filled:true;iconSize:small?15:19
+        implicitWidth:36;implicitHeight:36;corner:small?4:18
+        ink:small?"white":Ui.onAccent
+        back:small?"#98071017":Ui.accent
+        opacity:!small || hovered || visualFocus?1:0
+        tip:Ui.t("播放歌曲","Play song")
+        onClicked:Ui.shell.playSong(uid)
+    }
     function setRows(ids) {
         selected=Array.from(ids)
         if(!selectionMap[cursorId])cursorId=selected[0]||""
@@ -131,10 +143,14 @@ Box {
     }
     function menu(anchor,t) {
         let w=Ui.shell,actions=[
-            w.act(Ui.t("立即播放","Play now"),"play",()=>App.enqueue(t.id,2)),
+            w.act(Ui.t("立即播放","Play now"),"play",()=>w.playSong(t.id)),
+            w.act(Ui.t("按选择顺序播放","Play selection"),"list-music",()=>{App.queueSelection(selected,2);if(App.prefs.openPlayer)w.openListening()},"",selected.length>1),
+            w.act(Ui.t("添加到歌单…","Add to playlist…"),"list-plus",()=>w.collect(selectionMap[t.id]?selected:[t.id]),"",t.type==="file" && !App.compare.round),
+            w.act(Ui.t("查看专辑…","View album…"),"album",()=>w.openAlbum(t),"",!!t.album && !App.compare.round),
             w.act(Ui.t("添加到队列","Add to queue"),"list-plus",()=>App.enqueue(t.id,1)),
             w.act(Ui.t("下一首播放","Play next"),"skip-forward",()=>App.enqueue(t.id,3)),
             w.act(Ui.t("载入并分析","Load and analyze"),"chart-area",()=>{App.enqueue(t.id,4);w.gotoPage(3);if(!App.prefs.autoAnalyze)App.analyzeNow(false,false)}),
+            w.act(Ui.t("比较所选版本 · 以此为参考","Compare selected · use as reference"),"arrow-left-right",()=>w.compareVersions([t.id].concat(selected.filter(id=>id!==t.id))),"",!!selectionMap[t.id] && selected.length>1 && !App.compare.round),
             w.act(Ui.t("指定为 A","Use as A"),"arrow-left",()=>App.enqueue(t.id,5)),
             w.act(Ui.t("指定为 B","Use as B"),"arrow-right",()=>App.enqueue(t.id,6)),{},
             /*@full*/
@@ -248,17 +264,22 @@ Box {
                 }
                 Choice {
                     id:smart;Layout.preferredWidth:library.narrow?140:170;dropWidth:219;hint:displayText
-                    model:Ui.en?["Smart filters","Favorites · 4★+","Lossless formats","High resolution","RPR > 12 dB","Full-scale samples","Bandwidth flags","Possible duplicates","Analyzed","Missing files","Played","Missing artwork","Missing lyrics","Imported lyrics","Embedded artwork"]:["智能筛选","收藏 · 4 星及以上","无损格式","高解析音频","RMS 百分位跨度 > 12 dB","存在满幅采样","疑似频带受限","疑似重复曲目","已分析","文件缺失","播放过的曲目","缺少封面","缺少歌词","手动导入歌词","内嵌封面"]
+                    model:Ui.en?["Smart filters","Rated 4★+","Lossless formats","High resolution","RPR > 12 dB","Full-scale samples","Bandwidth flags","Possible duplicates","Analyzed","Missing files","Played","Missing artwork","Missing lyrics","Imported lyrics","Embedded artwork","Liked songs"]:["智能筛选","4 星及以上","无损格式","高解析音频","RMS 百分位跨度 > 12 dB","存在满幅采样","疑似频带受限","疑似重复曲目","已分析","文件缺失","播放过的曲目","缺少封面","缺少歌词","手动导入歌词","内嵌封面","我喜欢的音乐"]
                     selectedIndex:library.smartIndex;onActivated:i=>{library.smartIndex=i;library.refresh()}
                 }
                 Item {Layout.fillWidth:true}
                 Icon {visible:!library.small;name:"arrow-up-down";side:14}
                 Choice {
                     id:order;flat:true;Layout.preferredWidth:library.small?92:119;dropWidth:145
-                    model:Ui.en?["Added","Title","Artist","Album","Year","Format","Duration","Rating","Plays","LUFS","RPR","BPM","DR Meter","LRA","PLR","PSR"]:["添加时间","曲名","艺术家","专辑","年份","格式","时长","评分","播放次数","LUFS","RPR","BPM","DR Meter","LRA","PLR","PSR"]
+                    model:Ui.en?["Added","Title","Artist","Album","Year","Format","Duration","Rating","Plays","LUFS","RPR","BPM","DR Meter","LRA","PLR","PSR","Disc / track"]:["添加时间","曲名","艺术家","专辑","年份","格式","时长","评分","播放次数","LUFS","RPR","BPM","DR Meter","LRA","PLR","PSR","碟号 / 曲号"]
                     selectedIndex:library.orderIndex;onActivated:i=>{library.orderIndex=i;library.refresh()}
                 }
                 Btn {flat:true;glyph:library.descending?"arrow-down":"arrow-up";onClicked:{library.descending=!library.descending;library.refresh()}}
+                Btn {
+                    glyph:"scan-search";flat:true;text:library.small?"":Ui.t("查重","Matches")
+                    tip:Ui.t("按声音查找重复录音","Find duplicates by sound")
+                    onClicked:duplicates.showFor(library.selected.length>1?library.selected:App.library.visibleIds())
+                }
                 Btn {visible:library.similar;glyph:"x";text:library.narrow?"":Ui.t("相似","Similar");tip:Ui.t("退出相似曲目","Exit similar tracks");active:true;onClicked:library.refresh()}
             }
             Line {Layout.fillWidth:true;color:Ui.rim}
@@ -292,7 +313,7 @@ Box {
                                 text:category.index===0?Ui.t("全部","All"):category.tree?category.info.name||"":category.path
                                 glyph:category.tree?(active?"folder-open":"folder"):"";iconSize:14
                                 tip:category.path;flat:true;alignLeft:true;corner:0
-                                onClicked:{library.groupValue=category.path;library.refresh()}
+                                onClicked:{library.groupValue=category.path;if(library.groupIndex===2 && category.path){library.orderIndex=16;library.descending=false}library.refresh()}
                             }
                         }
                     }
@@ -316,6 +337,7 @@ Box {
                                 Txt {visible:!items.slim;Layout.preferredWidth:50;text:"LUFS";color:Ui.muted;size:11}
                                 Txt {visible:!items.compact;Layout.preferredWidth:41;text:"RPR";color:Ui.muted;size:11}
                                 Txt {Layout.preferredWidth:51;text:Ui.t("时长","Time");color:Ui.muted;size:11}
+                                Item {visible:!items.slim;Layout.preferredWidth:27}
                                 Item {Layout.preferredWidth:24}
                             }
                         }
@@ -337,11 +359,14 @@ Box {
                                         if(event.button===Qt.RightButton)library.menu(actions,row.entry)
                                         else library.chooseEntry(row.entry,event.modifiers)
                                     }
-                                    onDoubleClicked:event=>{if(event.button===Qt.LeftButton)App.enqueue(row.entry.id,2)}
+                                    onDoubleClicked:event=>{if(event.button===Qt.LeftButton)Ui.shell.playSong(row.entry.id)}
                                 }
                                 RowLayout {
                                     anchors.fill:parent;anchors.leftMargin:12;anchors.rightMargin:9;spacing:9
-                                    Artwork {Layout.preferredWidth:32;Layout.preferredHeight:32;entry:row.entry;glyphSize:17}
+                                    Artwork {
+                                        Layout.preferredWidth:32;Layout.preferredHeight:32;entry:row.entry;glyphSize:17
+                                        PlayCoverButton {uid:row.entry.id;anchors.fill:parent;small:true}
+                                    }
                                     ColumnLayout {
                                         Layout.fillWidth:true;spacing:2
                                         Txt {Layout.fillWidth:true;text:Ui.title(row.entry);strong:row.playing;color:row.entry.missing?Ui.red:row.playing?Ui.accent:Ui.ink}
@@ -356,6 +381,12 @@ Box {
                                     Txt {visible:!items.slim;Layout.preferredWidth:50;text:Ui.db(row.entry.metrics?.lufs);size:11;numeric:true;color:row.entry.metrics?.clips?Ui.red:Ui.text}
                                     Txt {visible:!items.compact;Layout.preferredWidth:41;text:Ui.fmt(row.entry.metrics?.rmsPercentileRange,1);size:11;numeric:true}
                                     Txt {Layout.preferredWidth:51;text:Ui.time(row.entry.duration);size:11;numeric:true}
+                                    Btn {
+                                        visible:!items.slim;enabled:row.entry.type==="file"
+                                        glyph:enabled?"heart":"";filled:!!row.entry.liked;flat:true;ink:filled?Ui.red:Ui.muted
+                                        tip:filled?Ui.t("取消喜欢","Unlike"):Ui.t("喜欢","Like")
+                                        Layout.preferredWidth:27;iconSize:16;onClicked:App.library.like(row.entry.id,!filled)
+                                    }
                                     Btn {id:actions;glyph:"ellipsis";flat:true;Layout.preferredWidth:24;onClicked:library.menu(this,row.entry)}
                                 }
                             }
@@ -369,6 +400,7 @@ Box {
                         ScrollBar.vertical:ScrollBar{width:6}
                         delegate:Item {
                             id:card
+                            HoverHandler {id:cardHover}
                             required property var entry
                             width:grid.cellWidth;height:grid.cellHeight
                             Rectangle {anchors.fill:parent;anchors.margins:3;radius:4;color:!!library.selectionMap[card.entry.id]?Ui.tint:gridHover.containsMouse?Ui.ctrl:"transparent"}
@@ -381,8 +413,10 @@ Box {
                             MouseArea {
                                 id:gridHover;anchors.fill:parent;hoverEnabled:true;acceptedButtons:Qt.LeftButton|Qt.RightButton
                                 onClicked:e=>{if(e.button===Qt.RightButton)library.menu(cardMore,card.entry);else library.chooseEntry(card.entry,e.modifiers)}
-                                onDoubleClicked:App.enqueue(card.entry.id,2)
+                                onDoubleClicked:e=>{if(e.button===Qt.LeftButton)Ui.shell.playSong(card.entry.id)}
                             }
+                            PlayCoverButton {uid:card.entry.id;anchors.bottom:parent.bottom;anchors.right:parent.right;anchors.margins:17;anchors.bottomMargin:61;visible:cardHover.hovered || visualFocus}
+                            Btn {visible:cardHover.hovered || filled || visualFocus;glyph:"heart";filled:!!card.entry.liked;tip:filled?Ui.t("取消喜欢","Unlike"):Ui.t("喜欢","Like");ink:filled?Ui.red:Ui.ink;width:27;height:26;anchors.left:parent.left;anchors.top:parent.top;anchors.margins:12;onClicked:App.library.like(card.entry.id,!filled)}
                             Btn {id:cardMore;glyph:"ellipsis";width:27;height:26;anchors.right:parent.right;anchors.top:parent.top;anchors.margins:12;onClicked:library.menu(this,card.entry)}
                         }
                     }
@@ -429,7 +463,7 @@ Box {
                     onClicked:if(library.selected.length)App.batchTracks(library.selected);else App.analyzeBatch(true)
                 }
                 Btn {glyph:"list-plus";text:library.selected.length?Ui.t("加入队列","Queue"):Ui.t("全部加入","Queue all");enabled:App.library.count>0;onClicked:if(library.selected.length)App.queueSelection(library.selected,1);else App.addFiltered(1)}
-                Btn {primary:true;glyph:"play";filled:true;text:library.narrow?"":Ui.t("播放","Play");enabled:App.library.count>0;onClicked:if(library.cursorId)App.enqueue(library.cursorId,2);else App.addFiltered(2)}
+                Btn {primary:true;glyph:"play";filled:true;text:library.narrow?"":Ui.t("播放","Play");enabled:App.library.count>0;onClicked:if(library.selected.length>1){App.queueSelection(library.selected,2);if(App.prefs.openPlayer)Ui.shell.openListening()}else if(library.cursorId)Ui.shell.playSong(library.cursorId);else {App.addFiltered(2);if(App.prefs.openPlayer)Ui.shell.openListening()}}
             }
         }
     }

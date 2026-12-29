@@ -17,7 +17,7 @@ LITE_PROGRAMS = {"AuralisLite.exe", "AuralisVst.exe", "analyzers/dynamics/Aurali
 LITE_FILES = LITE_PROGRAMS | {
     "qt.conf", "platforms/qwindows.dll", "sqldrivers/qsqlite.dll", "Qt6QuickControls2Basic.dll",
     "avcodec-62.dll", "avformat-62.dll", "avutil-60.dll", "swresample-6.dll", "libwebpdecoder-3.dll",
-    "docs/Guide.zh.md", "docs/Guide.en.md", "docs/Accuracy.html", "licenses/SOURCES.md",
+    "docs/Guide.zh.md", "docs/Guide.en.md", "docs/Accuracy.html", "docs/Validation-1.3.md", "licenses/SOURCES.md",
     "README.md", "sdk/auralis_analysis.h", "analyzers/dynamics/analyzer.json",
 }
 PROGRAMS = {
@@ -26,7 +26,7 @@ PROGRAMS = {
 }
 CORE = PROGRAMS | {
     "qt.conf", "AuralisPeaq.dll", "onnxruntime.dll", "DirectML.dll",
-    "platforms/qwindows.dll", "sqldrivers/qsqlite.dll", "docs/MCP.md", "README.md",
+    "platforms/qwindows.dll", "sqldrivers/qsqlite.dll", "docs/MCP.md", "docs/Validation-1.3.md", "README.md",
     "sdk/auralis_analysis.h", "mcp/auralis_client.py", "third_party/gstpeaq/COPYING",
     "models/bs-roformer.onnx", "models/bs-roformer.fp16.onnx",
 }

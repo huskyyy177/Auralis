@@ -59,43 +59,70 @@ List readResponse(const QString &url,QString &error) {
     if(points.size()<8)error="Expected at least 8 rows of Hz and dB";
     return points;
 }
-List readMicrophone(const Map &params,QString &error) {
-    auto path=str(params,"micPath");
+List readCalibration(const Map &params,const QString &prefix,QString &error) {
+    auto path=str(params,prefix+"Path");
     if(path.isEmpty())return {};
     auto points=readResponse(path,error);
     if(!error.isEmpty())return {};
     Response curve(points);
     if(curve.x.size()<8 || curve.x.back()-curve.x.front()<1. ||
        std::any_of(curve.y.begin(),curve.y.end(),[](double db){return std::abs(db)>40.;})) {
-        error="Expected relative microphone dB within +/-40 dB, at least eight frequencies over one octave";
+        error=prefix+" calibration requires relative values within +/-40 dB and at least eight frequencies over one octave";
         return {};
     }
     return points;
 }
-void calibrateMicrophone(Map &result,const List &points,const Map &params) {
-    if(points.isEmpty())return;
+void applyCalibration(Map &result,const List &points,const Map &params,const QString &prefix) {
+    if(points.isEmpty() || result.contains("error"))return;
     Response curve(points);
-    const bool add=str(params,"micCurve")=="correction";
+    const bool add=str(params,prefix+"Curve")=="correction";
     auto rows=result.value("response").toList();
     int corrected=0;
     for(auto &entry:rows) {
         auto row=entry.toMap();
         double x=std::log2(number(row,"hz")),raw=number(row,"db");
-        row["rawDb"]=raw;
+        if(!row.contains("rawDb"))row["rawDb"]=raw;
         if(x>=curve.x.front() && x<=curve.x.back()) {
             double change=(add?1.:-1.)*curve.get(x);
-            row["micAdjustmentDb"]=change;
+            row[prefix+"AdjustmentDb"]=change;
             row["db"]=raw+change;
             ++corrected;
         }
         entry=row;
     }
-    if(!corrected){result["error"]="Microphone calibration is outside the measurement bandwidth";return;}
+    if(!corrected){result["error"]=prefix+" calibration is outside the measurement bandwidth";return;}
     result["response"]=rows;
-    result["micCalibration"]=Map{{"name",QFileInfo(asPath(str(params,"micPath"))).fileName()},
+    result[prefix+"Calibration"]=Map{{"name",QFileInfo(asPath(str(params,prefix+"Path"))).fileName()},
         {"curve",add?"correction":"response"},{"points",int(curve.x.size())},{"adjustedBins",corrected},
         {"minHz",std::exp2(curve.x.front())},{"maxHz",std::exp2(curve.x.back())},
         {"scope","Magnitude only within calibration band. Phase, impulse, decay and SPL are unmodified."}};
+}
+List loopbackProfile(const Map &result) {
+    if(integer(result,"type")!=3)return {};
+    const auto rows=result.value("response").toList();
+    // Normalize the raw transfer at the median of a one-third-octave
+    // neighbourhood of 1 kHz. Never bake applied corrections back in.
+    std::vector<double> levels;
+    for(const auto &item:rows) {
+        const auto row=item.toMap();
+        if(std::abs(std::log2(number(row,"hz")/1000.))<=1./6.)
+            levels.push_back(number(row,"rawDb",number(row,"db")));
+    }
+    if(levels.size()<3)return {};
+    std::sort(levels.begin(),levels.end());
+    const double center=levels[levels.size()/2];
+    List curve;
+    double prev=0;
+    for(const auto &item:rows) {
+        const auto row=item.toMap();
+        const double f=number(row,"hz"),d=number(row,"rawDb",number(row,"db"))-center;
+        if(f<20. || f>20000.)continue;
+        if(std::abs(d)>40. || (prev>0 && f-prev>std::max(f*.15,2.*integer(result,"rate")/std::max(1,integer(result,"responseFft")))))return {};
+        curve.append(Map{{"hz",f},{"db",d}});
+        prev=f;
+    }
+    if(curve.size()<16 || number(curve.first().toMap(),"hz")>200. || prev<2000.)return {};
+    return curve;
 }
 Map correction(const List &source,const List &target,const Map &params,int rate) {
     Response measured(source),reference(target);

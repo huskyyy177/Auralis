@@ -1,6 +1,7 @@
 #pragma once
 #include "Wasapi.h"
 #include "Monitor.h"
+#include "Performance.h"
 #include <thread>
 #include <condition_variable>
 #include <mutex>
@@ -28,10 +29,11 @@ public:
     void setLevel(double db,bool mute);
     void select(int mode);
     TapBus bus;
+    PerfStream performance;
     std::atomic_int meterNode=-1;
 signals:
     void state(int serial, QVariantMap info);
-    void advanced(int serial,QString id);
+    void advanced(int serial,QString id,double position);
     void pluginState(int serial,QString key,QByteArray state);
     void dspFailed(int serial,QString error);
     void ended(int serial, QString error);

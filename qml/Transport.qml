@@ -36,14 +36,15 @@ Rectangle {
                 Layout.preferredWidth:43;Layout.preferredHeight:43;radius:5;color:Ui.tint;clip:true
                 Icon {name:App.current.type==="capture"?"mic":App.current.type==="tone"?"audio-waveform":"music-2";ink:Ui.accent;side:23;anchors.centerIn:parent}
                 Image {visible:source!=="";source:App.artUrl(App.current);asynchronous:true;anchors.fill:parent;sourceSize.width:96;sourceSize.height:96;fillMode:Image.PreserveAspectCrop}
-                MouseArea {anchors.fill:parent;cursorShape:Qt.PointingHandCursor;onClicked:Ui.shell.gotoPage(1)}
+                MouseArea {anchors.fill:parent;cursorShape:Qt.PointingHandCursor;onClicked:Ui.shell.openListening();hoverEnabled:true;Tip{visible:parent.containsMouse;text:Ui.t("沉浸播放","Immersive player")+"  Alt+2"}}
             }
             ColumnLayout {
                 spacing:4;Layout.fillWidth:true
-                Txt {text:bar.title;color:Ui.ink;size:13;strong:true;Layout.fillWidth:true;HoverHandler{id:titleHover}Tip{visible:titleHover.hovered;text:bar.title}}
+                Txt {text:bar.title;color:Ui.ink;size:13;strong:true;Layout.fillWidth:true;TapHandler{onTapped:Ui.shell.openListening()}HoverHandler{id:titleHover;cursorShape:Qt.PointingHandCursor}Tip{visible:titleHover.hovered;text:bar.title}}
                 Txt {text:App.current.artist || App.current.format || "Auralis";size:11;color:Ui.muted;Layout.fillWidth:true}
             }
         }
+        Btn {flat:true;visible:!bar.compact && App.current.type==="file";glyph:"heart";filled:!!App.current.liked;ink:filled?Ui.red:Ui.muted;onClicked:App.library.like(App.current.id,!filled);tip:filled?Ui.t("取消喜欢","Unlike"):Ui.t("喜欢","Like")}
         Line {vertical:true;Layout.preferredHeight:32;color:Ui.rim}
         RowLayout {
             spacing:bar.compact?1:4

@@ -59,6 +59,12 @@ void Studio::updateJob() {
         if(!batchStats.isEmpty() && batchCommit.elapsed()>=450)flushBatch();
     }
     if(taskType=="markers" && batchCount) progress=(100*task->finishedItems+progress)/batchCount;
+    if(taskType=="benchmark") {
+        int n=std::max(1,integer(m_task,"total"));
+        int i=task->finishedItems.load();
+        progress=std::min(100,(100*i+progress)/n);
+        m_task["number"]=std::min(i+1,n);
+    }
     if(taskType=="sweep")progress=std::max(progress,integer(m_task,"progress"));
     m_task["progress"]=progress;m_task["paused"]=task->paused.load();emit jobChanged();
 }

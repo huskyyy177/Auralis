@@ -1,43 +1,16 @@
 #pragma once
 #include "Audio.h"
-#include <complex>
+#include "Transform.h"
 #include <array>
 #include <mutex>
-#ifdef AURALIS_FFTW
-#include <fftw3.h>
-#endif
 extern "C" {
-#include <libavutil/tx.h>
 #include <ebur128.h>
 }
 
 namespace audio {
-using Complex=std::complex<float>;
-using Bins=std::vector<Complex>;
 inline int fftSize(int n) {
     int k=256; while(k<65536 && k<n) k*=2; return k;
 }
-class Fourier {
-public:
-    friend class Spectrum;
-    explicit Fourier(int n);
-    ~Fourier();
-    Fourier(const Fourier&)=delete;
-    bool valid() const { return fwd && back; }
-    void forward(float *src, Complex *dest) const;
-    void inverse(Complex *src, float *dest) const;
-    const int size;
-private:
-#ifdef AURALIS_FFTW
-    float *time=nullptr;
-    fftwf_complex *frequency=nullptr;
-    fftwf_plan fwd=nullptr,back=nullptr;
-#else
-    AVTXContext *ctx=nullptr,*inv=nullptr;
-    av_tx_fn fwd=nullptr,back=nullptr;
-#endif
-};
-std::mutex &plannerLock();
 const char *simdTarget();
 void windowStereo(const float *p,const float *w,float *out,int n,int mode);
 void magnitudeBins(const float *p,float *out,int n,float norm);
@@ -58,19 +31,9 @@ public:
     const int size;
     Fourier fft;
     Samples values,win;
-#ifndef AURALIS_FFTW
-    Samples temp;
-    Bins bins;
-#endif
     double norm=0,noiseBandwidth=0;
 private:
-    float *input() {
-#ifdef AURALIS_FFTW
-        return fft.time;
-#else
-        return temp.data();
-#endif
-    }
+    float *input(){return fft.input();}
     void finish();
 };
 class Loudness {
@@ -84,6 +47,10 @@ public:
     double momentary() const;
     double range() const;
     double truePeak(int channel=-1,bool recent=false) const;
+    // Bounds of the meter block that established the largest true peak,
+    // with an allowance for the interpolating filter, in source seconds.
+    double peakFrom() const {return double(peakStart)/hz;}
+    double peakTo() const {return double(peakEnd)/hz;}
     double maximumMomentary() const {return bestMoment;}
     double psr() const {return lastPsr;}
     void drainTruePeak();
@@ -97,7 +64,8 @@ private:
     std::array<double,40> shortEnergies{};
     double bestMoment=-180.;
     std::array<double,30> peaks{};
-    double lastPsr=-180.,partPeak=-180.;
+    double lastPsr=-180.,partPeak=-180.,bestPeak=-180.;
+    qint64 peakStart=0,peakEnd=0;
 };
 double sampleChannel(float l,float r,int mode);
 double interpolatePeak(const Samples &mag,int k);

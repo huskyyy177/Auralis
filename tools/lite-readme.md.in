@@ -1,8 +1,14 @@
-# Auralis Lite 1.2.0
+# Auralis Lite 1.3.0
 
 Windows x64 · 轻量音频工作站
 
 直接运行 **AuralisLite.exe**。请保留同目录的 DLL 和子目录。默认数据目录为 `%LOCALAPPDATA%\Auralis\Auralis Lite`，可与完整版并排使用。两个版本分别保存媒体库、设置、缓存和播放位置。要交换工作，可用 Ctrl+S 保存工程并在另一版打开。工程引用原始音频，请保留源文件。
+
+## 音乐播放
+
+按 **Alt+2** 进入播放页，**Esc** 收起，**Ctrl+Alt+2** 打开工作台。点封面暂停，点歌手浏览曲库，按 **A** 看专辑，**Ctrl+D** 加入歌单。右上角可切换黑胶和方形封面。**V** 切换音乐视图，**Q** 显示队列。设置里的「曲目衔接」可开启本地共享立体声 PCM 交叉淡化。
+
+拖入 TTML、YRC、LRC、SRT、VTT 或 TXT。**L** 歌词独显，**Ctrl+Shift+F** 查找，右键单句循环。歌词编辑器中 **Ctrl+Enter** 打行时间，**Ctrl+Shift+Enter** 打词时间，保存到库或另存 LRC。**Ctrl+Shift+M** 打开迷你播放器，**Ctrl+Shift+L** 切换桌面歌词或解锁。
 
 ## 开始使用
 
@@ -14,10 +20,12 @@ Windows x64 · 轻量音频工作站
 
 Lite 使用专门的音频编解码库和独立 WebP 封面解码器，不含本地模型、推理、神经网络感知评分或 MCP 服务。安装完整版时请放在另一个目录，以免不同编解码库相互覆盖。
 
-[中文手册](docs/Guide.zh.md) · [English guide](docs/Guide.en.md) · [测量精度记录](docs/Accuracy.html) · [分析器 SDK](sdk/README.md) · [组件授权](licenses/SOURCES.md) · [项目主页](https://github.com/huskyyy177/Auralis)
+[中文手册](docs/Guide.zh.md) · [English guide](docs/Guide.en.md) · [1.3 验证记录](docs/Validation-1.3.md) · [历史精度报告](docs/Accuracy.html) · [分析器 SDK](sdk/README.md) · [组件授权](licenses/SOURCES.md) · [项目主页](https://github.com/huskyyy177/Auralis)
 
 ## English quick start
 
 Run **AuralisLite.exe** in its own folder. The Lite and full editions can live side by side and keep separate settings and libraries. Press **Ctrl+,** to select English under 常规 → 界面语言, then **F1** for the guide. Use **Ctrl+O** to open audio, **F5** to analyze it and **Ctrl+E** to render. Use **Alt+6** for comparison, **Alt+7** for DSP and **Alt+8** for measurements. Lower the hardware volume before monitoring or running a sweep.
+
+Press **Alt+2** to view the record and lyrics, **L** for lyrics only, **V** for spectrum or waveform, **A** for the album, **Ctrl+D** to add to a playlist, **Q** for the queue and **Ctrl+Shift+F** to search lyrics. Use **Ctrl+Shift+M** for the mini player or **Ctrl+Shift+L** for desktop lyrics. Press **Esc** to return to the previous workspace.
 
 The Lite package includes the audio player, analysis, comparison, room measurements, EQ, effects and analyzer SDK. It omits model inference, PEAQ and MCP. It runs locally without a separate Qt install, Python, a CUDA toolkit or a video codec pack. Use only trusted third-party effects and analyzers. See the licenses directory for component notices.

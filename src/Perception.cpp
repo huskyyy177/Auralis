@@ -3,7 +3,7 @@ namespace audio {
 namespace {
 double bark(double f) {return 13.*std::atan(.00076*f)+3.5*std::atan(std::pow(f/7500.,2));}
 }
-MaskingAnalysis::MaskingAnalysis(int rate,int n,int hop,double spl):calibration(spl),band(n/2+1,-1) {
+MaskingAnalysis::MaskingAnalysis(int rate,int n,int hop,double spl,double from,double duration):calibration(spl),begin(from),interval(std::max(.1,duration/4096.)),band(n/2+1,-1) {
     // Reference is a full-scale sine, Hann energy = 3N/8.
     norm=4./(.375*n*n);
     release=std::exp(-double(hop)/rate/.05);
@@ -41,6 +41,9 @@ void MaskingAnalysis::addChannel(int channel,const Bins &a,const Bins &b,const B
     }
 }
 void MaskingAnalysis::advance(double time) {
+    const auto index=std::clamp(int((time-begin)/interval),0,4095);
+    if(index>=int(slices.size()))slices.resize(index+1);
+    auto &slice=slices[index];
     for(auto &c:channels)for(int i=0;i<bands;++i) {
         double excitation=0;
         for(int j=0;j<bands;++j)excitation+=spread[i][j]*c.ref[j];
@@ -55,12 +58,26 @@ void MaskingAnalysis::advance(double time) {
         if(ratio>1.)++above;
         const double level=db(std::sqrt(ratio));
         peak[i]=std::max(peak[i],level);
+        slice.sum+=ratio;++slice.count;slice.above+=ratio>1.;
+        slice.weight+=w;slice.lsd+=w*delta*delta;
+        if(level>slice.max || slice.count==1) {slice.max=level;slice.worst=time;slice.hz=center[i];}
         if(level>maximum) {maximum=level;worst=time;}
     }
 }
+List MaskingAnalysis::timeline() const {
+    List rows;
+    for(int i=0;i<int(slices.size());++i) {
+        const auto &s=slices[i];
+        Map row{{"time",begin+(i+.5)*interval},{"from",begin+i*interval},{"cells",s.count}};
+        if(s.count>0)row.insert(Map{{"nmr",db(std::sqrt(s.sum/s.count))},{"maxNmr",s.max},{"worstTime",s.worst},
+            {"worstHz",s.hz},{"aboveMaskPercent",100.*s.above/s.count},{"weightedLsd",std::sqrt(s.lsd/s.weight)}});
+        rows.append(row);
+    }
+    return rows;
+}
 Map MaskingAnalysis::result() const {
     Map out{{"method","Bark masked residual v1"},{"fullScaleSpl",calibration},{"activeCells",cells},
-            {"maskOffsetDb",-20.},{"postMaskMs",50.},{"available",cells>0}};
+            {"intervalSeconds",interval},{"maskOffsetDb",-20.},{"postMaskMs",50.},{"available",cells>0}};
     if(!cells)return out;
     List values;
     for(int i=0;i<bands;++i)if(counts[i])values.append(Map{{"hz",center[i]},{"bark",i+.5},

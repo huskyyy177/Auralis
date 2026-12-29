@@ -116,9 +116,15 @@ Sheet {
             Heading {text:Ui.t("播放行为","Playback behavior")}
             SwitchRow {label:Ui.t("启动时恢复上次播放位置","Restore position at startup");key:"restore"}
             SwitchRow {label:Ui.t("打开音频后自动播放","Play on open");key:"autoplay"}
+            SwitchRow {label:Ui.t("打开歌曲时进入沉浸播放页","Open immersive player with songs");key:"openPlayer"}
+            Pick {label:Ui.t("封面样式","Artwork style");key:"playerArt";options:[Ui.t("黑胶唱片","Vinyl"),Ui.t("专辑封面","Album sleeve")]}
+            SwitchRow {label:Ui.t("播放时旋转唱片","Spin vinyl during playback");key:"spinCover"}
+            SwitchRow {label:Ui.t("用封面配色渲染背景","Use artwork colors in the background");key:"artBackdrop"}
             SwitchRow {label:Ui.t("Windows 系统媒体控制与曲目信息","Windows media controls and track info");key:"mediaKeys"}
             SwitchRow {label:Ui.t("启用全局快捷键","Register global shortcuts");key:"hotkeys"}
             Pick {label:Ui.t("播放顺序","Play order");key:"mode";options:Ui.modes}
+            Pick {label:Ui.t("曲目衔接","Track transition");key:"crossfade";values:[0,1,2,3,5,8];options:[Ui.t("无缝衔接","Gapless"),"1 s","2 s","3 s","5 s","8 s"]}
+            Desc {visible:App.prefs.crossfade>0;text:Ui.t("交叉淡化适用于正常速度与音调下的共享立体声本地 PCM。按较短曲长和预缓冲调整，独占、直通、循环片段与对比试听保持原路径。","Crossfade uses shared stereo PCM files at normal speed and pitch. Short tracks and buffer availability limit the overlap. Exclusive, pass-through, loop and A/B paths are unchanged.")}
             Divider {}
             FormLine {label:Ui.t("当前工作区布局","Current workspace")
                 Btn {text:Ui.t("恢复默认布局","Restore layout");glyph:"rotate-ccw";onClicked:prefs.host.resetLayout()}
@@ -137,9 +143,11 @@ Sheet {
                 Choice {
                     id:output
                     Layout.fillWidth:true;Layout.preferredHeight:33
-                    model:[Ui.t("系统默认输出","System default output")].concat(App.outputs.map(d=>d.name))
-                    selectedIndex:Math.max(0,App.outputs.findIndex(d=>d.id===App.prefs.device)+1)
-                    onActivated:i=>App.setting("device",i>0?App.outputs[i-1].id:"")
+                    readonly property int chosen:App.outputs.findIndex(d=>d.id===App.prefs.device)
+                    readonly property bool missing:!!App.prefs.device && chosen<0
+                    model:[Ui.t("系统默认输出","System default output")].concat(App.outputs.map(d=>d.name)).concat(missing?[Ui.t("已保存的设备 · 离线","Saved endpoint · offline")]:[])
+                    selectedIndex:missing?App.outputs.length+1:chosen+1
+                    onActivated:i=>{if(i<=App.outputs.length)App.setting("device",i>0?App.outputs[i-1].id:"")}
                 }
                 Btn {glyph:"refresh-cw";tip:Ui.t("重新枚举","Refresh devices");onClicked:App.refreshDevices()}
             }
@@ -157,6 +165,8 @@ Sheet {
             Desc {visible:audioPage.asio || App.prefs.exclusive;text:audioPage.asio?Ui.t("使用驱动提供的 PCM 格式。声道从 1 开始编号，缓冲大小须由驱动支持。","Uses driver PCM. Channel numbering starts at 1. Choose a buffer size supported by the driver."):App.prefs.exclusive?Ui.t("独占输出会占用设备。若设备不支持选定格式，播放将停止并报告错误。","Exclusive playback reserves the device and stops with an error if the requested format is unsupported."):Ui.t("共享模式采用 Windows 混音格式，实际缓冲时长由设备决定。","Shared mode uses the Windows mix format. The actual buffer duration depends on the endpoint.")}
             Pick {label:Ui.t("网络启动预缓冲","Stream startup buffer");key:"streamBuffer";values:[20,40,80,120,200,350,500,800];options:Ui.choices(values," ms")}
             SwitchRow {visible:!audioPage.asio && App.prefs.device==="" && !App.prefs.exclusive;label:Ui.t("播放时跟随系统默认输出切换","Follow default output while playing");key:"deviceFollow"}
+            SwitchRow {visible:!audioPage.asio && !!App.prefs.device && !App.prefs.exclusive;label:Ui.t("原设备在 90 秒内重连时继续播放本地 PCM","Resume local PCM if this device returns within 90 s");key:"resumeEndpoint"}
+            Desc {visible:!audioPage.asio && !!App.prefs.device && !App.prefs.exclusive && App.prefs.resumeEndpoint;text:Ui.t("仅限断开时正在播放的共享模式本地 PCM，重连后会发声。暂停、停止、换曲、独占、DSD 和对比试听均不自动恢复。","Audible restart is limited to previously playing shared-mode local PCM on this same device. Pause, stop, track changes, exclusive output, DSD and comparisons do not auto-resume.")}
             SwitchRow {label:Ui.t("设备支持时保留 5.1 / 7.1 声道","Preserve 5.1 / 7.1 where supported");key:"multichannel"}
             SwitchRow {label:Ui.t("整型输出启用 TPDF 抖动","TPDF dither for integer output");key:"dither"}
             Divider {}

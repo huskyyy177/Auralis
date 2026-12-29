@@ -1,4 +1,5 @@
 #include "Plot.h"
+#include "RecordArt.h"
 #include "HeatLayer.h"
 #include <rhi/qrhi.h>
 #include <QQuickWindow>
@@ -26,6 +27,18 @@ QImage Icons::requestImage(const QString &key,QSize *size,const QSize &requested
 }
 QImage Covers::requestImage(const QString &key,QSize *size,const QSize &requested) {
     const int edge=requested.isValid()?std::clamp(std::max(requested.width(),requested.height()),64,1536):512;
+    const auto style=key.section('/',0,0);
+    if(style=="vinyl") {
+        if(size)*size=QSize(edge,edge);
+        return vinylFace(edge);
+    }
+    if(style=="round" || style=="ambient" || style=="sleeve") {
+        const auto id=key.section('/',1);
+        const auto source=id=="fallback"?QImage{}:requestImage(id,nullptr,requested);
+        auto art=playerArt(source,edge,style);
+        if(size)*size=art.size();
+        return art;
+    }
     QImage img;
     {
         QMutexLocker lock(&mutex);
@@ -61,18 +74,18 @@ bool oneOf(const QString &value,const char *names) {
     return false;
 }
 bool offline(const QString &type) {
-    return oneOf(type,"mini wave heat mel cqt morlet long psd autocorr crosscorr cepstrum distribution loudnessTimeline psrTimeline energy flux pitchTrack chroma mfcc similarity bands contour");
+    return oneOf(type,"mini wave multi stereoCorr stereoWidth phaseBins activity heat mel cqt morlet long psd autocorr crosscorr cepstrum distribution loudnessTimeline psrTimeline energy flux pitchTrack chroma mfcc similarity bands contour");
 }
 bool comparison(const QString &type) {return type.startsWith("diff");}
 bool measurement(const QString &type) {return type.startsWith("test");}
 List readings(const QString &type,const Studio &studio) {
     return studio.measurement().value(type=="testDecay"?"decay":"response").toList();
 }
-bool timePlot(const QString &type) {return oneOf(type,"wave heat mel cqt morlet loudnessTimeline psrTimeline energy flux pitchTrack contour diffWave diffHeat diffNull");}
-bool heatPlot(const QString &type) {return oneOf(type,"spectrogram heat mel cqt morlet similarity diffHeat");}
+bool timePlot(const QString &type) {return oneOf(type,"wave multi stereoCorr stereoWidth activity heat mel cqt morlet loudnessTimeline psrTimeline energy flux pitchTrack contour diffWave diffHeat diffNull");}
+bool heatPlot(const QString &type) {return oneOf(type,"spectrogram heat multi mel cqt morlet similarity diffHeat");}
 bool scalePlot(const QString &type) {return type=="cqt" || type=="morlet";}
 bool dbPlot(const QString &type) {return oneOf(type,"spectrum long psd diffSpectrum eq");}
-bool mini(const QString &type) {return oneOf(type,"mini tiny");}
+bool mini(const QString &type) {return oneOf(type,"mini tiny musicBars");}
 QColor alpha(QColor color,double a) {color.setAlphaF(float(std::clamp(a,0.,1.)));return color;}
 QString freqText(double f) {
     return f>=999.5?QString::number(f*.001,'g',3)+"k":QString::number(qRound(f));
@@ -143,13 +156,13 @@ struct Context {
         lg=flag(prefs,"log",true);
         if(type=="eq") {lg=true;low=20;high=std::min(hz*.49,20000.);}
         if(!lg && flag(prefs,"autoScale",true)) low=0.;
-        if(type=="heat" || type=="diffHeat" || type=="mel") {low=0;high=hz*.5;}
+        if(type=="heat" || type=="multi" || type=="diffHeat" || type=="mel") {low=0;high=hz*.5;}
         if(scalePlot(type)) {lg=true;low=ScaleImages::base;high=data && data->scales?data->scales->highest():std::min(hz*.43,20000.);}
         dbTop=bounded(prefs,"top",0,-36,24);dbBottom=bounded(prefs,"floor",-108,-180,dbTop-10);
         if(type=="eq") {dbBottom=-18;dbTop=18;}
         if(type=="psd") {dbTop=-18;dbBottom=-150;}
         if(type=="long" || type=="diffSpectrum") dbBottom=-132;
-        if(oneOf(type,"loudness loudnessTimeline psrTimeline energy")) {dbTop=0;dbBottom=-72;}
+        if(oneOf(type,"loudness loudnessTimeline psrTimeline energy activity")) {dbTop=0;dbBottom=-72;}
         if(type=="psrTimeline") {dbTop=30.;dbBottom=-6.;}
         if(type=="scope" || type=="tiny") duration=number(prefs,"scopeMs",22.)/zoom;
         else if(type=="spectrogram" || type=="loudness") duration=number(prefs,"historySec",8.);
@@ -197,12 +210,12 @@ struct Context {
     }
     double freq(double u) const {
         if(type=="mel") return 700.*std::expm1(u*std::log1p(high/700.));
-        if(type=="heat" || type=="diffHeat") return 40.*std::expm1(std::lerp(std::log1p(low/40.),std::log1p(high/40.),u));
+        if(type=="heat" || type=="multi" || type=="diffHeat") return 40.*std::expm1(std::lerp(std::log1p(low/40.),std::log1p(high/40.),u));
         return lg?low*std::pow(high/std::max(1.,low),u):low+(high-low)*u;
     }
     double ratio(double f) const {
         if(type=="mel") return std::log1p(f/700.)/std::log1p(high/700.);
-        if(type=="heat" || type=="diffHeat") return (std::log1p(f/40.)-std::log1p(low/40.))/(std::log1p(high/40.)-std::log1p(low/40.));
+        if(type=="heat" || type=="multi" || type=="diffHeat") return (std::log1p(f/40.)-std::log1p(low/40.))/(std::log1p(high/40.)-std::log1p(low/40.));
         return lg?std::log(f/std::max(1.,low))/std::log(high/std::max(1.,low)):(f-low)/(high-low);
     }
     double x(double frac) const {return r.left()+r.width()*frac;}
@@ -345,7 +358,7 @@ QImage drawGrid(const Context &v,QSizeF size,double dpr) {
         }
         return result;
     }
-    bool dbAxis=dbPlot(type) || oneOf(type,"loudness loudnessTimeline psrTimeline energy rta freqhist bands");
+    bool dbAxis=dbPlot(type) || oneOf(type,"loudness loudnessTimeline psrTimeline energy activity rta freqhist bands");
     if(dbAxis) {
         int interval=type=="eq" || type=="psrTimeline"?6:r.height()<145?24:12;
         if(r.height()>365 && v.dbTop-v.dbBottom<=100)interval=6;
@@ -430,13 +443,21 @@ QImage drawGrid(const Context &v,QSizeF size,double dpr) {
             double y=v.y(v.ratio(f));
             if(y-last>19) {left(y,freqText(f));last=y;}
         }
+    } else if(type=="phaseBins" && v.data) {
+        const auto &hist=v.data->phaseBins;
+        double max=hist.empty()?0.:*std::max_element(hist.begin(),hist.end());
+        for(int i=0;i<5;++i){
+            const auto y=v.y(.25*i),x=v.x(.25*i);
+            horizontal(y);left(y,QString::number(.25*i*max,'f',1)+"%");
+            below(x,QString::number(i*90-180)+"°");
+        }
     } else if(type=="similarity") {
         for(int j=0;j<=4;j++) {left(v.y(.25*j),timeText((1.-j*.25)*v.duration)); below(v.x(.25*j),timeText(j*.25*v.duration));}
     } else if(!dbAxis && type!="vu" && type!="surface" && type!="waterfall") {
         for(int i=0;i<=4;++i) {
             double y=v.y(i*.25);horizontal(y);
             if(type=="pitchTrack" || type=="contour") left(y,freqText(50.*std::pow(40.,i*.25)));
-            else if(type=="autocorr" || type=="crosscorr" || type=="cepstrum") left(y,QString::number(i*.5-1));
+            else if(type=="stereoCorr" || type=="autocorr" || type=="crosscorr" || type=="cepstrum") left(y,QString::number(i*.5-1));
             else if(type!="waterfall" && type!="surface") left(y,QString::number(i*25)+"%");
         }
     }
@@ -496,7 +517,7 @@ const QImage *staticSheet(const Context &v) {
     if(v.type=="diffHeat" && v.diff)return &v.diff->heat;
     if(scalePlot(v.type) && v.data && v.data->scales)
         return v.type=="cqt"?&v.data->scales->cqt:&v.data->scales->morlet;
-    if(v.data)return v.type=="mel"?&v.data->mel:v.type=="similarity"?&v.data->similarity:&v.data->heat;
+    if(v.data)return v.type=="multi"?&v.data->multi:v.type=="mel"?&v.data->mel:v.type=="similarity"?&v.data->similarity:&v.data->heat;
     return nullptr;
 }
 QImage colorMap(const Context &v) {
@@ -596,6 +617,53 @@ void histogram(Mesh &m,const Context &v,const Samples &values,int scale=0) {
         auto color=v.type=="chroma" && val>.75?v.c.yellow:v.c.accent;
         m.strip({x,y},{x+w-gap,y},zero,alpha(color,.96),alpha(color,.23));
         m.box(x,y,w-gap,1.4,color);
+    }
+}
+// A compact view of the existing monitor FFT. Keep the low bins distinct when
+// possible and let high-frequency bars collect the peaks of wider bands.
+void musicBars(Mesh &m,const Context &v) {
+    const auto &levels=v.live->spectrum;
+    if(levels.size()<2 || v.r.width()<8 || v.r.height()<10)return;
+    const double bin=double(v.hz)/v.live->n;
+    const int limit=std::min(int(levels.size())-1,int(20000./bin));
+    if(limit<1)return;
+    const int bars=std::clamp(int(v.r.width()/9.),24,88);
+    const double span=v.r.width()/bars, radius=std::min(span*.295,4.);
+    const double baseline=v.r.top()+v.r.height()*.73;
+    const double available=std::max(0.,baseline-v.r.top()-radius-2.);
+    const QColor end=v.c.light?QColor("#99451f"):QColor("#ffc796");
+    const auto mix=[](QColor a,QColor b,double k) {
+        return QColor::fromRgbF(float(a.redF()*(1.-k)+b.redF()*k),
+                                float(a.greenF()*(1.-k)+b.greenF()*k),
+                                float(a.blueF()*(1.-k)+b.blueF()*k));
+    };
+    const double bend=std::max(85.,bin*4.);
+    const auto boundary=[&](int i) {
+        return std::clamp(1+qRound(bend*std::expm1(double(i)/bars*std::log1p(limit*bin/bend))/bin),1,limit+1);
+    };
+    for(int i=0;i<bars;++i) {
+        const int from=std::min(limit,boundary(i)),to=std::max(from+1,boundary(i+1));
+        float db=-180.f;
+        for(int k=from;k<to;++k)if(std::isfinite(levels[k]))db=std::max(db,levels[k]);
+        const double t=double(i)/(bars-1),level=std::clamp((db+82.+t*7.)/76.,0.,1.);
+        const double height=available*level;
+        const double x=v.r.left()+span*(i+.5),top=baseline-height;
+        const QColor hue=flag(v.prefs,"highContrast")?v.c.accent:mix(v.c.accent,end,t*t);
+        const auto tip=alpha(hue,.37+.63*level);
+        const auto base=alpha(hue,.37+.29*level);
+        using V=Mesh;
+        m.quad(V::v(x-radius,top,tip),V::v(x+radius,top,tip),
+               V::v(x+radius,baseline,base),V::v(x-radius,baseline,base));
+        for(int k=0;k<8;++k) {
+            const double a=pi*k/8,b=pi*(k+1)/8;
+            const auto dx=radius*std::cos(a),dy=radius*std::sin(a);
+            const auto ex=radius*std::cos(b),ey=radius*std::sin(b);
+            m.vertices.insert(m.vertices.end(),{V::v(x,top,tip),V::v(x+dx,top-dy,tip),V::v(x+ex,top-ey,tip),
+                V::v(x,baseline,base),V::v(x+dx,baseline+dy,base),V::v(x+ex,baseline+ey,base)});
+        }
+        const double start=baseline+radius+4.;
+        if(height>4.)m.strip({x-radius,start},{x+radius,start},std::min(v.r.bottom(),start+height*.31),
+                            alpha(hue,.26*level),alpha(hue,0.));
     }
 }
 void oscilloscope(Mesh &m,const Context &v) {
@@ -793,6 +861,14 @@ void populate(Mesh &m,const Context &v) {
         if(type=="psd") frequencyCurve(m,v,d->psd,c.accent,.24,1.2);
         if(type=="chroma") histogram(m,v,d->chroma);
         if(type=="mfcc") histogram(m,v,d->mfcc,3);
+        if(type=="stereoCorr")series(m,v,d->stereoCorr,c.accent,-1.,1.);
+        if(type=="stereoWidth")series(m,v,d->stereoWidth,c.yellow,0.,100.,true);
+        if(type=="phaseBins")histogram(m,v,d->phaseBins);
+        if(type=="activity") {
+            series(m,v,d->bass,c.accent,-72,0,true);
+            series(m,v,d->midrange,c.yellow,-72,0);
+            series(m,v,d->treble,c.green,-72,0);
+        }
         if(type=="distribution") histogram(m,v,d->histogram,2);
         if(type=="bands") histogram(m,v,d->bands,1);
         if(type=="autocorr")series(m,v,d->autocorr,c.accent,-1,1);
@@ -840,7 +916,8 @@ void populate(Mesh &m,const Context &v) {
         if(flag(v.prefs,"hold",true))frequencyCurve(m,v,live->hold,alpha(c.yellow,.86),0,.87);
         frequencyCurve(m,v,live->spectrum,c.accent,.33,1.28);
         if(overlay) frequencyCurve(m,v,overlay==1?live->right:live->before,alpha(c.violet,.92),0,.95);
-    } else if(type=="scope" || type=="tiny") oscilloscope(m,v);
+    } else if(type=="musicBars") musicBars(m,v);
+    else if(type=="scope" || type=="tiny") oscilloscope(m,v);
     else if(type=="phase") phaseScope(m,v);
     else if(type=="vu") vuFace(m,v);
     else if(type=="surface" || type=="waterfall") waterfall(m,v);
@@ -877,6 +954,10 @@ LivePtr Plot::source() const {return freeze?still:(studio?studio->liveData():Liv
 bool Plot::hasData() const {
     if(!studio || studio->blind()) return false;
     if(type=="eq") return true;
+    if(type=="phaseBins" || type=="stereoCorr" || type=="stereoWidth") {
+        const auto &d=studio->offlineData();
+        return d && (type=="phaseBins"?!d->phaseBins.empty():d->stereoCorr.size()>1);
+    }
     if(scalePlot(type))return studio->offlineData() && studio->offlineData()->scales;
     if(measurement(type)) return !readings(type,*studio).isEmpty();
     if(offline(type)) return bool(studio->offlineData());
@@ -941,8 +1022,22 @@ Map Plot::cursor(double px,double py) const {
         else if(type=="diffSpectrum" && v.diff)mag=sample(v.diff->freqA);
         result["frequency"]=hz;result["db"]=mag;
         label=QString("%1 Hz   %2   %3 dB").arg(hz,0,'f',1).arg(noteLabel(hz)).arg(mag,0,'f',2);
-    } else if(scalePlot(type) || type=="mel" || type=="diffHeat") {
-        const auto &sheet=type=="diffHeat"?v.diff->heat:type=="mel"?v.data->mel:type=="cqt"?v.data->scales->cqt:v.data->scales->morlet;
+    } else if(type=="phaseBins" && v.data && !v.data->phaseBins.empty()) {
+        const int i=std::clamp(int(u*v.data->phaseBins.size()),0,int(v.data->phaseBins.size())-1);
+        result["degree"]=i*5-177.5;result["percent"]=v.data->phaseBins[i];
+        label=QString("%1° … %2°    %3 %").arg(i*5-180).arg(i*5-175).arg(v.data->phaseBins[i],0,'f',3);
+    } else if((type=="stereoCorr" || type=="stereoWidth" || type=="activity") && v.data) {
+        const auto &d=*v.data;
+        const double step=number(d.stats,type=="activity"?"activityHop":"rmsHop",.1);
+        const int i=int(std::max(0.,(v.time(u)-d.begin)/step));
+        label=timeText(v.time(u),true);
+        if(type=="activity" && i<int(d.bass.size())) {
+            label+=QString("    20–150 Hz  %1    150–4k  %2    4k–20k  %3 dBFS").arg(d.bass[i],0,'f',2).arg(d.midrange[i],0,'f',2).arg(d.treble[i],0,'f',2);
+        } else if(type!="activity" && i<int(d.stereoCorr.size())) {
+            label+=QString("    L/R  %1     W  %2 %").arg(d.stereoCorr[i],0,'f',4).arg(d.stereoWidth[i],0,'f',2);
+        }
+    } else if(scalePlot(type) || type=="mel" || type=="multi" || type=="diffHeat") {
+        const auto &sheet=type=="diffHeat"?v.diff->heat:type=="multi"?v.data->multi:type=="mel"?v.data->mel:type=="cqt"?v.data->scales->cqt:v.data->scales->morlet;
         int column=std::clamp(int(f*sheet.width()),0,sheet.width()-1);
         int row=std::clamp(qRound((1.-z)*(sheet.height()-1)),0,sheet.height()-1);
         double hz=v.fy(1.-double(row)/(sheet.height()-1.));

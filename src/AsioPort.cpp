@@ -87,6 +87,7 @@ struct AsioPort::State {
     alignas(64) std::atomic_uint64_t writeIndex{0};
     alignas(64) std::atomic_uint64_t readIndex{0};
     std::atomic_int xruns{0},draining{0};
+    std::atomic_int overflows{0},starved{0},resyncs{0};
     std::atomic_bool invalid{false};
     std::atomic_uint64_t hardwareFrames{0};
     double random() {seed=seed*1664525u+1013904223u;return seed/4294967296.;}
@@ -115,7 +116,7 @@ struct AsioPort::State {
             value==kAsioResyncRequest || value==kAsioLatenciesChanged || value==kAsioBufferSizeChange;
         if(selector==kAsioEngineVersion) return 2;
         if(auto *p=active.load()) {
-            if(selector==kAsioResyncRequest){++p->xruns;return 1;}
+            if(selector==kAsioResyncRequest){++p->xruns;++p->resyncs;return 1;}
             if(selector==kAsioResetRequest || selector==kAsioLatenciesChanged || selector==kAsioBufferSizeChange) {
                 p->invalid=true;SetEvent(p->event);return 1;
             }
@@ -136,7 +137,7 @@ struct AsioPort::State {
                         ring[((w+i)&mask)*count+c]=fmt.decode(p);
                 }
                 writeIndex.store(w+block,std::memory_order_release);
-            } else ++xruns;
+            } else {++xruns;++overflows;}
         } else {
             int read=std::min(int(w-r),block);
             for(int c=0;c<count;++c) {
@@ -159,7 +160,7 @@ struct AsioPort::State {
             }
             if(read>0)draining.store(2,std::memory_order_release);
             else if(draining>0)--draining;
-            if(read<block && draining.load()==0)++xruns;
+            if(read<block && draining.load()==0){++xruns;++starved;}
             readIndex.store(r+read,std::memory_order_release);
             if(ready)driver->outputReady();
         }
@@ -329,7 +330,10 @@ int AsioPort::capture(Samples &dst) {
     d->readIndex.store(r+n,std::memory_order_release);return n;
 }
 Map AsioPort::status() const {
+    LARGE_INTEGER tick,hz;QueryPerformanceCounter(&tick);QueryPerformanceFrequency(&hz);
     return {{"asio",true},{"driverFrames",d->dsd?8*d->block:d->block},{"clockFrames",qint64(d->hardwareFrames.load())},
+        {"clockTimestamp",qRound64(double(tick.QuadPart)*1.e7/hz.QuadPart)},
+        {"driverOverruns",d->overflows.load()},{"driverUnderruns",d->starved.load()},{"driverResyncs",d->resyncs.load()},
         {"driverLatency",1000.*d->latency/d->sampleRate},{"driverDrops",d->xruns.load()},{"firstChannel",d->first+1}};
 }
 #ifdef AURALIS_QA

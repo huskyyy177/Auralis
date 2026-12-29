@@ -221,7 +221,7 @@ void Studio::commitFiles() {
         update(slotA);update(slotB);
         if(changes.contains(id())) {
             update(m_current);
-            m_lyrics=m_library.lyricsFor(m_current);
+            m_lyrics=m_library.lyricsFor(m_current,&m_lyricSource);
             if(full)full->track=m_current;
             if(selected)selected->track=m_current;
             emit currentChanged();

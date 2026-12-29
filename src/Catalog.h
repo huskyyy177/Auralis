@@ -31,6 +31,7 @@ public:
     Q_INVOKABLE bool saveSearch(const QString &label,const QVariantMap &filters);
     Q_INVOKABLE void removeSearch(const QString &label);
     Q_INVOKABLE QStringList visibleIds() const {return filtered;}
+    Q_INVOKABLE QVariantMap album(const QString &id) const;
     QStringList allIds() const {return ids;}
     QMap<QString,Map> snapshot() const {return records;}
     Q_INVOKABLE QVariantMap get(int row) const;
@@ -42,6 +43,7 @@ public:
     Q_INVOKABLE void setArtwork(const QStringList &ids,int index,const QString &external);
     Q_INVOKABLE void filter(const QString &text,const QString &field,const QString &value,int smart,const QString &sort,bool desc);
     Q_INVOKABLE void rate(const QString &id,int value);
+    Q_INVOKABLE void like(const QString &id,bool liked);
     Q_INVOKABLE void forget(const QString &id);
     Q_INVOKABLE void rescans();
     Q_INVOKABLE void stopWatching(const QString &path);
@@ -51,7 +53,7 @@ public:
     QString insertOrUpdate(Map t,bool overwrite=false);
     void commitChanges();
     void upgradeMetadata();
-    List lyricsFor(const Map &track) const;
+    List lyricsFor(const Map &track,QString *source=nullptr) const;
     bool storeLyrics(const QString &id,const QString &name,const QString &text);
     void lyricOffset(const QString &id,double seconds);
     void acceptFiles(const List &rows,bool copying);

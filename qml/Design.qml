@@ -40,9 +40,9 @@ QtObject {
     readonly property var instruments: ["spectrum","spectrogram","scope","phase","loudness","rta","waterfall","surface","peak","rms","vu","correlation","balance","width","crest","freqhist","ampHist","dc","clips","pitch"]
     readonly property var instrumentNames: en ? ["FFT spectrum","Spectrogram","Oscilloscope","Goniometer","Loudness history","Octave analyzer","Waterfall","3D spectrum","Peak meter","RMS meter","VU meter","Phase correlation","Stereo balance","Stereo width","Crest factor","Frequency histogram","Amplitude histogram","DC offset","Clip monitor","Pitch monitor"] :
         ["FFT 频谱仪","实时声谱图","示波器","立体声矢量图","响度历史","倍频程分析","瀑布图","三维频谱","峰值电平","RMS 有效值","VU 表","相位相关性","声道平衡","立体声宽度","峰均比","频率能量分布","振幅直方图","直流偏移","削波监测","音高检测"]
-    readonly property var offlineKinds: ["heat","mel","long","psd","loudnessTimeline","energy","autocorr","crosscorr","cepstrum","distribution","bands","flux","contour","pitchTrack","chroma","mfcc","similarity","cqt","morlet","psrTimeline"]
-    readonly property var offlineNames: en ? ["Spectrogram · STFT","Mel spectrogram","Mean spectrum · L / R","Power density · Welch","Loudness · M / S","Envelope · RMS / Peak","Autocorrelation","Cross-correlation","Real cepstrum","Amplitude histogram","Band energy","Spectral flux","Spectral centroid","Pitch contour","Chroma","MFCC","Self-similarity","Constant-Q · 24 bins / oct","Morlet wavelet","PSR · 3 s"] :
-        ["全曲声谱图 · STFT","Mel 频谱","平均频谱 · L / R","功率谱密度 · Welch","响度历史 · M / S","包络 · RMS / Peak","自相关","互相关","实倒谱","振幅直方图","分频段能量","频谱通量","频谱质心","音高轨迹","十二音级 · Chroma","梅尔倒谱系数 · MFCC","自相似矩阵","常 Q 变换 · CQT","Morlet 小波","PSR · 短时峰响比"]
+    readonly property var offlineKinds: ["heat","mel","long","psd","loudnessTimeline","energy","autocorr","crosscorr","cepstrum","distribution","bands","flux","contour","pitchTrack","chroma","mfcc","similarity","cqt","morlet","psrTimeline","multi","stereoCorr","stereoWidth","phaseBins","activity"]
+    readonly property var offlineNames: en ? ["Spectrogram · STFT","Mel spectrogram","Mean spectrum · L / R","Power density · Welch","Loudness · M / S","Envelope · RMS / Peak","Autocorrelation","Cross-correlation","Real cepstrum","Amplitude histogram","Band energy","Spectral flux","Spectral centroid","Pitch contour","Chroma","MFCC","Self-similarity","Constant-Q · 24 bins / oct","Morlet wavelet","PSR · 3 s","Multi-resolution STFT","L/R correlation","Stereo width","Phase distribution","Energy · Low / Mid / High"] :
+        ["全曲声谱图 · STFT","Mel 频谱","平均频谱 · L / R","功率谱密度 · Welch","响度历史 · M / S","包络 · RMS / Peak","自相关","互相关","实倒谱","振幅直方图","分频段能量","频谱通量","频谱质心","音高轨迹","十二音级 · Chroma","梅尔倒谱系数 · MFCC","自相似矩阵","常 Q 变换 · CQT","Morlet 小波","PSR · 短时峰响比","多分辨率 STFT","左右相关性历史","立体声宽度历史","声道相位分布","低中高频能量历史"]
     readonly property var fftSizes: [512,1024,2048,4096,8192,16384,32768,65536]
     readonly property var windows: ["Hann","Hamming","Blackman–Harris","Flat top",t("矩形窗","Rectangular"),"Blackman"]
     readonly property var channels: [t("立体声","Stereo"),t("左声道","Left"),t("右声道","Right"),"Mid","Side"]
@@ -70,6 +70,15 @@ QtObject {
     }
     function title(track) {return track && track.title ? (en && track.enTitle ? track.enTitle : track.title) : t("未载入音频","No audio loaded")}
     function artist(track) {return track && track.artist ? track.artist : t("未知艺术家","Unknown artist")}
+    function playerArt(style,entry=App.current) {
+        const url=App.artUrl(entry)
+        return "image://cover/"+style+"/"+(url?url.slice("image://cover/".length):"fallback")
+    }
+    readonly property int lyricIndex:{
+        const offset=App.current.lyricOffset,model=App.lyrics
+        return model.length?App.lyricAt(App.position):-1
+    }
+    readonly property var currentLyric:lyricIndex>=0?(App.lyrics[lyricIndex]||{}):({})
     function live(t) {return t && (t.type==="stream" || t.type==="capture")}
     function fmt(x,n) {return x===undefined || x===null || !isFinite(Number(x)) ? "—" : Number(x).toFixed(n===undefined?1:n)}
     function db(x,n) {return x===undefined || x===null || !isFinite(x) ? "—" : x<=-175 ? "−∞" : Number(x).toFixed(n===undefined?1:n).replace("-","−")}
@@ -101,6 +110,8 @@ QtObject {
         const a=["full","batch","region","audio","measure","compare","scales","markers","meterExport","metadataExport"]
         const n=en?["Analyzing track","Batch analysis","Measuring selection","Rendering audio","Measuring","Comparing audio","Multiscale analysis","Measuring marked ranges","Writing meter data","Exporting metadata"]:["整曲分析","批量分析","选区测量","渲染音频","信号测量","音频对比","多尺度分析","测量标记区域","导出仪表数据","导出元数据"]
         if(k==="extension")return t("运行分析插件","Running analyzer")
+        if(k==="duplicates")return t("查找重复录音","Finding duplicate recordings")
+        if(k==="benchmark")return t("多版本比较","Comparing versions")
         if(k==="nodes")return t("DSP 节点分析","Analyzing DSP nodes")
         if(k==="samples")return t("读取音频采样","Reading PCM samples")
         /*@full*/if(k==="aiExport")return t("导出 AI 分析","Exporting AI analysis")/*@end*/

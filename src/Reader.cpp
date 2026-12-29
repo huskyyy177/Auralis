@@ -361,7 +361,7 @@ struct Reader::State {
             if(!rate)hz=inputRate;
             AVChannelLayout from{},to{};
             av_channel_layout_default(&from,inputCh);av_channel_layout_default(&to,ch);
-            int rc=swr_alloc_set_opts2(&swr,&to,AV_SAMPLE_FMT_FLT,hz,&from,AV_SAMPLE_FMT_S16,inputRate,0,nullptr);
+            int rc=swr_alloc_set_opts2(&swr,&to,AV_SAMPLE_FMT_FLT,hz,&from,rtp->packed24()?AV_SAMPLE_FMT_S32:AV_SAMPLE_FMT_S16,inputRate,0,nullptr);
             av_channel_layout_uninit(&from);av_channel_layout_uninit(&to);
             if(rc<0)return fail(rc);
             if(inputCh==1 && ch==2) {
@@ -515,7 +515,7 @@ struct Reader::State {
         if(rtp) {
             while(problem.isEmpty() && rtp->next()) {
                 const auto *bytes=reinterpret_cast<const uint8_t*>(rtp->block.constData());
-                if(convert(&bytes,int(rtp->block.size()/(2*integer(track,"rawChannels"))))>0)return true;
+                if(convert(&bytes,rtp->frames())>0)return true;
             }
             if(problem.isEmpty())problem=rtp->error;
             return false;
